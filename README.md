@@ -70,7 +70,11 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for a full deep-dive.
 # 1. Clone and set up
 git clone https://github.com/sandeepmb/freecodecamp-multi-agent-ai-system
 cd freecodecamp-multi-agent-ai-system
+
+# Create a virtual environment and activate it
 python -m venv .venv && source .venv/bin/activate
+
+# Install all required dependencies
 pip install -r requirements.txt
 
 # 2. Pull your model (choose based on VRAM)
