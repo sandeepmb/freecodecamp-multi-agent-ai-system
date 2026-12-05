@@ -40,6 +40,11 @@ from graph.state import AgentState, session_is_complete
 # Routing functions
 # ─────────────────────────────────────────────────────────────────────────────
 
+def route_after_planner(state: dict) -> str:
+    """Only a successfully generated roadmap can reach human approval."""
+    return "end" if state.get("error") else "human_approval"
+
+
 def route_after_approval(state: dict) -> str:
     """
     After the human approval node, decide what happens next.
@@ -102,7 +107,9 @@ def build_graph(db_path: str = "data/checkpoints.db", interrupt_before: list | N
 
     # ── Static edges ──────────────────────────────────────────────────
     builder.add_edge(START, "curriculum_planner")
-    builder.add_edge("curriculum_planner", "human_approval")
+    builder.add_conditional_edges(
+        "curriculum_planner", route_after_planner, {"end": END, "human_approval": "human_approval"}
+    )
     builder.add_edge("explainer", "quiz_generator")
     builder.add_edge("quiz_generator", "progress_coach")
 

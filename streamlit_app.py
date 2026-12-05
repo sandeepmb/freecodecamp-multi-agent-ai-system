@@ -193,7 +193,12 @@ def approve_roadmap(approved: bool):
             config=st.session_state.graph_config,
         )
 
-    if "__interrupt__" in result:
+    if result.get("error"):
+        st.session_state.error = result["error"]
+        go_to("GOAL_INPUT")
+        return
+
+    if result.get("__interrupt__"):
         # Roadmap rejected, new plan generated
         payload = result["__interrupt__"][0].value
         st.session_state.roadmap = payload.get("roadmap")

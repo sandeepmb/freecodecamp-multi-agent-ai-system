@@ -82,7 +82,7 @@ class TestParseRoadmapJson:
     def test_empty_topics_raises_value_error(self):
         """JSON with empty topics list should raise ValueError."""
         data = {"goal": "Learn X", "total_weeks": 1, "topics": []}
-        with pytest.raises(ValueError, match="non-empty"):
+        with pytest.raises(ValueError, match="plan.topic_count"):
             parse_roadmap_json(json.dumps(data))
 
     def test_topic_missing_required_field_raises_value_error(self):

@@ -22,6 +22,8 @@ import os
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_ollama import ChatOllama
 
+from sc_rules.policy import default_policy, validate_roadmap
+
 from graph.state import StudyRoadmap, Topic
 
 
@@ -117,6 +119,15 @@ def build_planner_llm() -> ChatOllama:
 # without running an LLM call.
 # ─────────────────────────────────────────────────────────────────────────────
 
+def _integer(value, field):
+    if isinstance(value, bool):
+        raise ValueError(f"{field} must be a number")
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{field} must be a number") from exc
+
+
 def parse_roadmap_json(json_string: str) -> StudyRoadmap:
     """
     Parse the LLM's JSON output into a StudyRoadmap dataclass.
@@ -133,25 +144,29 @@ def parse_roadmap_json(json_string: str) -> StudyRoadmap:
     """
     try:
         data = json.loads(json_string)
-    except json.JSONDecodeError as e:
+    except (json.JSONDecodeError, TypeError) as e:
         raise ValueError(
             "LLM returned invalid JSON.\n"
             f"Error: {e}\n"
-            f"Raw output (first 300 chars): {json_string[:300]}"
+            f"Raw output (first 300 chars): {str(json_string)[:300]}"
         )
 
     # Validate required top-level fields
+    if not isinstance(data, dict):
+        raise ValueError("Roadmap must be a JSON object")
     required = ["goal", "total_weeks", "topics"]
     for field in required:
         if field not in data:
             raise ValueError(f"LLM JSON missing required field: '{field}'")
 
-    if not isinstance(data["topics"], list) or len(data["topics"]) == 0:
+    if not isinstance(data["topics"], list):
         raise ValueError("LLM JSON 'topics' must be a non-empty list")
 
     # Build Topic objects
     topics = []
     for i, t in enumerate(data["topics"]):
+        if not isinstance(t, dict):
+            raise ValueError(f"Topic {i} must be a JSON object")
         # Validate each topic has required fields
         for field in ["title", "description", "estimated_minutes"]:
             if field not in t:
@@ -161,17 +176,19 @@ def parse_roadmap_json(json_string: str) -> StudyRoadmap:
         topics.append(Topic(
             title=t["title"],
             description=t["description"],
-            estimated_minutes=int(t["estimated_minutes"]),
+            estimated_minutes=_integer(t["estimated_minutes"], "estimated_minutes"),
             prerequisites=t.get("prerequisites", []),
             status=t.get("status", "pending"),
         ))
 
-    return StudyRoadmap(
+    roadmap = StudyRoadmap(
         goal=data["goal"],
-        total_weeks=int(data["total_weeks"]),
-        weekly_hours=int(data.get("weekly_hours", 5)),
+        total_weeks=_integer(data["total_weeks"], "total_weeks"),
+        weekly_hours=_integer(data.get("weekly_hours", 5), "weekly_hours"),
         topics=topics,
     )
+    validate_roadmap(roadmap, default_policy())
+    return roadmap
 
 
 # ─────────────────────────────────────────────────────────────────────────────
