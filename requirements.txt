@@ -5,7 +5,7 @@
 # ── Core agent framework ──────────────────────────────────────────────────
 langgraph==1.1.0
 langgraph-checkpoint-sqlite==3.0.3
-langchain-core==1.0.0
+langchain-core==1.9.1
 langchain-ollama==1.0.0
 
 # ── MCP protocol ─────────────────────────────────────────────────────────
@@ -42,3 +42,4 @@ tenacity==8.5.0
 # ── Testing ───────────────────────────────────────────────────────────────
 pytest==8.3.0
 pytest-asyncio==0.25.0
+antlr4-python3-runtime==4.13.2

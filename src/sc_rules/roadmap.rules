@@ -1,0 +1,14 @@
+# Apply plan fields once and topic fields to every topic in roadmap order.
+require plan.has_goal == true;
+require plan.weeks >= 1;
+require plan.weeks <= 12;
+require plan.weekly_hours >= 3;
+require plan.weekly_hours <= 10;
+require plan.topic_count >= 1;
+require topic.has_title == true;
+require topic.has_description == true;
+require topic.minutes >= 30;
+require topic.minutes <= 120;
+require topic.status == "pending";
+require topic.unique_title == true;
+require topic.prerequisites_earlier == true;
