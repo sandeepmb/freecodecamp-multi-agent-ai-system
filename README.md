@@ -1,8 +1,6 @@
 # RuleMesh
 
-**A multi-agent AI system where specialized agents collaborate under a shared set of SC rules.**
-
-RuleMesh runs entirely on your machine: no API keys, no cloud dependencies, no ongoing cost. Specialized agents plan, explain, quiz, and coach, and every agent action and output is checked against SC rules before it reaches the user.
+RuleMesh is a multi-agent study assistant. It checks each new study roadmap against editable rules before asking the learner to approve it.
 
 > Built on [freecodecamp-multi-agent-ai-system](https://github.com/sandeepmb/freecodecamp-multi-agent-ai-system) by Sandeep Bharadwaj Mannapur. See [Credits](#credits).
 
@@ -10,13 +8,16 @@ RuleMesh runs entirely on your machine: no API keys, no cloud dependencies, no o
 
 ## What it does
 
-RuleMesh keeps the base project's four-agent Learning Accelerator workflow and adds a rule layer on top of it.
+Upstream RuleMesh `main` at `2d613a1` provides the four-agent study workflow, CLI and Streamlit interfaces, SQLite checkpoints, and the underlying MCP and A2A integrations. The [Credits](#credits) section lists the original project and contributors.
 
 ```
 Goal: "Learn Python closures and decorators"
   │
   ▼
 Curriculum Planner  →  structured study roadmap
+  │
+  ▼ (roadmap policy passes)
+Human Approval
   │
   ▼ (you approve the plan)
 Explainer           →  reads your notes via MCP, explains each topic
@@ -28,21 +29,11 @@ Quiz Generator      →  tests understanding, grades answers with LLM-as-judge
 Progress Coach      →  adapts roadmap, calls CrewAI Study Buddy via A2A
   │
   └── loops back to Explainer for next topic
-
-        ┌────────────────────────────────────────────┐
-        │  SC Rules Layer: checks every agent action │
-        │  and output before it is passed on         │
-        └────────────────────────────────────────────┘
 ```
 
-### What we added
+### Assignment 2 contribution
 
-- **SC rules layer**: rules that every agent's actions and outputs are validated against.
-- **Rule outcomes**: output that breaks a rule is corrected, blocked, or flagged before reaching the user.
-- **Configurable policies**: rules are defined in configuration, so they can be changed without editing agent code.
-- **Rule-aware coordination**: the workflow graph routes through rule checks between agents.
-
-> Replace or extend this list as your team finishes features.
+Assignment 2 adds an ANTLR grammar and Python evaluator for 13 editable roadmap rules. The planner validates the AI's JSON draft before publishing the roadmap to the workflow. The graph stops on a validation error, and Streamlit displays the error if a replacement draft fails after the learner rejects a plan. The dependency updates add the ANTLR runtime and update LangChain Core for checkpoint deserialization.
 
 ---
 
@@ -57,7 +48,7 @@ Progress Coach      →  adapts roadmap, calls CrewAI Study Buddy via A2A
 | Cross-framework | CrewAI | Study Buddy agent (called via A2A) |
 | Observability | Langfuse | Full trace of every agent and LLM call |
 | Evaluation | DeepEval | LLM-as-judge quality metrics |
-| **Rules** | **RuleMesh SC layer** | **Validates agent actions and outputs** |
+| Rules | ANTLR and Python | Checks new roadmaps before learner approval |
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the base architecture deep-dive.
 
@@ -76,10 +67,9 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the base architecture deep-
 ## Quick start
 
 ```bash
-# 1. Clone and set up
-git clone https://github.com/<your-username>/rulemesh
-cd rulemesh
-python -m venv .venv && source .venv/bin/activate
+# 1. Set up from the repository root
+python3.12 -m venv .venv
+source .venv/bin/activate
 pip install -r requirements.txt
 
 # 2. Pull your model (choose based on VRAM)
@@ -128,7 +118,7 @@ rulemesh/
 │   │   └── study_buddy.py      # CrewAI agent served via A2A
 │   ├── observability/
 │   │   └── langfuse_setup.py   # Langfuse callback handler
-│   └── sc_rules/               # NEW: SC rules layer (update to match your code)
+│   └── sc_rules/               # ANTLR grammar, generated parser, evaluator and rules
 ├── tests/                      # Unit and eval tests
 ├── study_materials/
 │   └── sample_notes/           # Markdown files the agents read
@@ -177,21 +167,54 @@ make run        # runs the main application
 
 ## SC rules
 
-RuleMesh checks agent actions and outputs against SC rules. Each check has one of three outcomes:
+[RoadmapPolicy.g4](src/sc_rules/RoadmapPolicy.g4) defines statements of the form `require field operator value;`. The generated lexer and parser read the statements, and the visitor in [policy.py](src/sc_rules/policy.py) converts them to typed, immutable rules. The evaluator applies plan rules once and topic rules to each topic in order. Restart the app after editing [roadmap.rules](src/sc_rules/roadmap.rules) because the compiled policy is cached for the process.
 
-| Outcome | Meaning |
+| Rules | What they require |
 |---|---|
-| **Pass** | The output follows all rules and moves on. |
-| **Correct** | The output is revised to comply, then moves on. |
-| **Block / Flag** | The output is stopped or marked for review before reaching the user. |
+| 1 | A learning goal with text |
+| 2–3 | A plan of 1–12 weeks |
+| 4–5 | A weekly commitment of 3–10 hours |
+| 6 | At least one topic |
+| 7–8 | A nonblank title and description for every topic |
+| 9–10 | A duration of 30–120 minutes for every topic |
+| 11 | Each new topic starts in `pending` status |
+| 12 | Unique topic titles |
+| 13 | Every prerequisite names a topic earlier in the plan |
 
-Rule definitions live in `<path to your rules config>`. To add a rule:
+For an otherwise valid plan with **Closures** as topic 2, `require topic.minutes <= 120;` accepts a 120-minute estimate because `<=` includes equality. The plan reaches learner approval. At 121 minutes, the planner reports `Topic 2: requires topic.minutes <= 120` and the workflow ends before approval. The [policy tests](tests/test_roadmap_policy.py) exercise both paths with mocked model responses.
 
-1. Define the rule in the rules configuration.
-2. Register it with the rules layer.
-3. Add a test in `tests/` that covers a passing and a failing case.
+### Run the Assignment 2 tests on Fedora
 
-> Fill in the exact file names and format once your rules layer is implemented.
+Use Python 3.12 from the repository root. If it is missing, install it with `sudo dnf install python3.12`. In VS Code, use **Python: Select Interpreter** and choose `.venv/bin/python` from this repository.
+
+```bash
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt 'sentry-sdk<3'
+export DEEPEVAL_TELEMETRY_OPT_OUT=YES
+.venv/bin/python -m pytest -q tests/test_roadmap_policy.py
+.venv/bin/python -m pytest -q
+```
+
+The Sentry constraint keeps DeepEval's pytest plugin compatible with the telemetry option it uses at startup. These commands run without Ollama. To use the app interactively, start Ollama and configure the model as described in [Quick start](#quick-start), then run `.venv/bin/python main.py`.
+
+### Verification
+
+Tests ran from `RuleMesh-Bilal` using the existing sibling interpreter `../RuleMesh/.venv/bin/python` (Python 3.12.16, Sentry SDK 2.77.0). DeepEval telemetry was disabled.
+
+| Check | Observed result |
+|---|---|
+| ANTLR 4.13.2 regeneration | Lexer, parser, and visitor matched the checked-in files byte for byte |
+| Default policy | Compiled all 13 rules |
+| Focused policy tests | 27 passed, 1 warning |
+| Default test suite | 210 passed, 1 skipped, 12 deselected, 10 warnings |
+
+The skipped test could not import the Langfuse callback handler. The default configuration deselected the model-based evaluation tests. The warnings in the pytest summaries came from Starlette and CrewAI.
+
+The generated Python files are included. After editing the grammar, regenerate them from `src/sc_rules` with Java and the ANTLR 4.13.2 complete JAR.
+
+```bash
+java -jar /path/to/antlr-4.13.2-complete.jar -Dlanguage=Python3 -visitor -no-listener -o generated RoadmapPolicy.g4
+```
 
 ---
 
