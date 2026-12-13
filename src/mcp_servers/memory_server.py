@@ -83,6 +83,12 @@ def memory_set(session_id: str, key: str, value: str) -> str:
 
     Returns:
         Confirmation message with the key and timestamp.
+
+    Contract:
+        Preconditions: session_id, key and value are str.
+        Postconditions: value replaces any old value under (session_id, key).
+        Returns: A confirmation message.
+        Raises: None.
     """
     if session_id not in _store:
         _store[session_id] = {}
@@ -107,6 +113,12 @@ def memory_get(session_id: str, key: str) -> str:
         The stored value string, or the string "null" if the key
         doesn't exist. Returns "null" (not Python None) so the
         LLM can handle the missing case without type errors.
+
+    Contract:
+        Preconditions: session_id and key are str.
+        Postconditions: Memory is unchanged.
+        Returns: The value, or 'null'.
+        Raises: None.
     """
     session = _store.get(session_id, {})
     entry = session.get(key)
@@ -129,6 +141,12 @@ def memory_list_keys(session_id: str) -> list[str]:
     Returns:
         List of key names. Empty list if session doesn't exist
         or has no stored data.
+
+    Contract:
+        Preconditions: session_id is a str.
+        Postconditions: Memory is unchanged.
+        Returns: A new list of keys.
+        Raises: None.
     """
     return list(_store.get(session_id, {}).keys())
 
@@ -147,6 +165,12 @@ def memory_delete(session_id: str, key: str) -> str:
 
     Returns:
         Confirmation if deleted, or a message if the key wasn't found.
+
+    Contract:
+        Preconditions: session_id and key are str.
+        Postconditions: The key is absent afterwards.
+        Returns: A message saying whether it was deleted.
+        Raises: None.
     """
     session = _store.get(session_id, {})
     if key in session:
@@ -170,6 +194,12 @@ def get_session_summary(session_id: str) -> str:
 
     URI: notes://session/{session_id}
     Replace {session_id} with the actual session ID.
+
+    Contract:
+        Preconditions: session_id is a str.
+        Postconditions: Memory is unchanged.
+        Returns: A Markdown summary.
+        Raises: None.
     """
     session = _store.get(session_id, {})
     if not session:

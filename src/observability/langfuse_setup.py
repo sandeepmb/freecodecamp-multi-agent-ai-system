@@ -48,6 +48,12 @@ def get_langfuse_handler(session_id: str, user_id: str = "local"):
     Returns:
         A configured CallbackHandler, or None if Langfuse is not set up.
         Callers should handle None gracefully.
+
+    Contract:
+        Preconditions: session_id and user_id are str.
+        Postconditions: No handler is made without credentials.
+        Returns: A callback handler, or None.
+        Raises: None; failures give None.
     """
     if not _langfuse_configured():
         return None
@@ -103,6 +109,12 @@ def get_langfuse_config(
         config = get_langfuse_config(session_id)
         result = graph.invoke(state, config=config)
         # All agent calls now appear in Langfuse UI
+
+    Contract:
+        Preconditions: session_id and user_id are str; extra_config is None or a dict.
+        Postconditions: extra_config is not modified; its keys override.
+        Returns: A new run config with thread_id.
+        Raises: None.
     """
     config = {
         "configurable": {"thread_id": session_id},
@@ -133,6 +145,11 @@ def flush_langfuse() -> None:
     before the process exits.
 
     If Langfuse is not configured, this is a no-op.
+
+    Contract:
+        Preconditions: None.
+        Postconditions: Pending traces are flushed on a best-effort basis.
+        Raises: None.
     """
     if not _langfuse_configured():
         return

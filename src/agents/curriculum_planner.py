@@ -103,6 +103,12 @@ def build_planner_llm() -> ChatOllama:
     format="json", enables Ollama's JSON mode. The model will never
     produce output that isn't valid JSON. This is a hard constraint
     at the inference level, not just a prompt instruction.
+
+    Contract:
+        Preconditions: None.
+        Postconditions: No request is sent.
+        Returns: A new client in JSON mode.
+        Raises: Errors from building the Ollama client propagate.
     """
     return ChatOllama(
         model=MODEL_NAME,
@@ -141,6 +147,12 @@ def parse_roadmap_json(json_string: str) -> StudyRoadmap:
     Raises:
         ValueError: If the JSON is invalid or missing required fields.
                     The node catches this and returns an error state.
+
+    Contract:
+        Preconditions: json_string is a JSON object matching the planner schema.
+        Postconditions: The roadmap satisfies every policy rule.
+        Returns: A new immutable StudyRoadmap.
+        Raises: ValueError if a precondition or rule fails.
     """
     try:
         data = json.loads(json_string)
@@ -216,6 +228,12 @@ def curriculum_planner_node(state: dict) -> dict:
         3. Call Ollama
         4. Parse JSON response into StudyRoadmap
         5. Return partial state update
+
+    Contract:
+        Preconditions: state has a str under 'goal'.
+        Postconditions: state is not modified.
+        Returns: A partial state: the roadmap on success, otherwise a non-empty 'error'.
+        Raises: LLM and parse failures are returned, not raised.
     """
     goal = state.get("goal", "").strip()
 

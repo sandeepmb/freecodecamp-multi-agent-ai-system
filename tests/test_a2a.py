@@ -124,9 +124,7 @@ class TestSendTask:
         mock_response = MagicMock()
         mock_response.json.return_value = {
             "result": {
-                "artifacts": [{
-                    "parts": [{"type": "text", "text": json.dumps(quiz_result)}]
-                }]
+                "parts": [{"kind": "text", "text": json.dumps(quiz_result)}]
             }
         }
         mock_response.raise_for_status = MagicMock()

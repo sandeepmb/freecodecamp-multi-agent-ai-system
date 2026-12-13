@@ -11,6 +11,8 @@ Run: python -m pytest tests/test_state.py -v
 """
 
 import pytest
+from dataclasses import replace
+
 from graph.state import (
     Topic,
     StudyRoadmap,
@@ -35,7 +37,7 @@ class TestTopic:
             estimated_minutes=60,
         )
         assert topic.status == "pending"
-        assert topic.prerequisites == []
+        assert topic.prerequisites == ()
 
     def test_topic_serialization_round_trip(self):
         """Topic should survive a to_dict/from_dict round trip."""
@@ -55,8 +57,7 @@ class TestTopic:
         """Verify expected status values can be set."""
         topic = Topic("Test", "desc", 30)
         for status in ("pending", "in_progress", "completed", "needs_review"):
-            topic.status = status
-            assert topic.status == status
+            assert replace(topic, status=status).status == status
 
 
 class TestStudyRoadmap:
@@ -82,8 +83,7 @@ class TestStudyRoadmap:
 
     def test_completed_count_increments(self):
         roadmap = self._make_roadmap()
-        roadmap.topics[0].status = "completed"
-        roadmap.topics[1].status = "completed"
+        roadmap = roadmap.with_topic_status(0, "completed").with_topic_status(1, "completed")
         assert roadmap.completed_count() == 2
 
     def test_is_complete_false_when_pending_topics(self):
@@ -92,16 +92,15 @@ class TestStudyRoadmap:
 
     def test_is_complete_true_when_all_done(self):
         roadmap = self._make_roadmap()
-        for topic in roadmap.topics:
-            topic.status = "completed"
+        for i in range(len(roadmap.topics)):
+            roadmap = roadmap.with_topic_status(i, "completed")
         assert roadmap.is_complete() is True
 
     def test_is_complete_true_with_needs_review(self):
         """needs_review also counts as done, student moved on."""
         roadmap = self._make_roadmap()
-        roadmap.topics[0].status = "completed"
-        roadmap.topics[1].status = "needs_review"
-        roadmap.topics[2].status = "completed"
+        for i, status in enumerate(("completed", "needs_review", "completed")):
+            roadmap = roadmap.with_topic_status(i, status)
         assert roadmap.is_complete() is True
 
     def test_serialization_round_trip(self):
@@ -109,7 +108,7 @@ class TestStudyRoadmap:
         restored = StudyRoadmap.from_dict(roadmap.to_dict())
         assert restored.goal == roadmap.goal
         assert len(restored.topics) == len(roadmap.topics)
-        assert restored.topics[1].prerequisites == ["Functions"]
+        assert restored.topics[1].prerequisites == ("Functions",)
 
 
 class TestQuizResult:
@@ -247,7 +246,7 @@ def test_quiz_result_from_dict():
     result = QuizResult.from_dict(data)
     assert result.topic == "Python Closures"
     assert result.score == 0.75
-    assert result.weak_areas == ["nonlocal keyword", "late binding"]
+    assert result.weak_areas == ("nonlocal keyword", "late binding")
     assert result.passed() is True
     assert result.strong_pass() is True
 

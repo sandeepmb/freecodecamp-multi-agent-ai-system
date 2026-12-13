@@ -72,6 +72,12 @@ def list_study_files() -> list[str]:
 
     Always call this first to discover what materials are available
     before attempting to read specific files.
+
+    Contract:
+        Preconditions: None.
+        Postconditions: No file changes.
+        Returns: Sorted .md paths; [] if the directory is missing.
+        Raises: None.
     """
     if not NOTES_BASE.exists():
         return []
@@ -98,6 +104,12 @@ def read_study_file(filename: str) -> str:
         Returns an error string if the file doesn't exist or
         the path is invalid, never raises an exception, so the
         agent can handle the error gracefully.
+
+    Contract:
+        Preconditions: filename is a path relative to the notes directory.
+        Postconditions: Only .md files inside that directory are read.
+        Returns: The file text, or an error message.
+        Raises: None.
     """
     file_path = NOTES_BASE / filename
 
@@ -151,6 +163,12 @@ def search_notes(query: str) -> list[dict]:
             'line':        the matching line text (stripped)
         Maximum 20 results to avoid overwhelming the context window.
         Empty list if no matches found.
+
+    Contract:
+        Preconditions: query is a str.
+        Postconditions: Matching ignores case; no file changes.
+        Returns: At most 20 matches.
+        Raises: None.
     """
     if not NOTES_BASE.exists():
         return []
@@ -198,6 +216,12 @@ def get_notes_index() -> str:
     an overview without loading every file.
 
     URI: notes://index
+
+    Contract:
+        Preconditions: None.
+        Postconditions: No file changes.
+        Returns: A Markdown list of notes and sizes.
+        Raises: None.
     """
     files = list_study_files()
     if not files:

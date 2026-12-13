@@ -36,11 +36,11 @@ from a2a.server.apps import A2AStarletteApplication
 from a2a.server.events import EventQueue
 from a2a.server.request_handlers import DefaultRequestHandler
 from a2a.server.tasks import InMemoryTaskStore
+from a2a.utils import new_agent_text_message
 from a2a.types import (
     AgentCapabilities,
     AgentCard,
     AgentSkill,
-    Message,
     TextPart,
 )
 
@@ -122,13 +122,22 @@ class QuizAgentExecutor(AgentExecutor):
         context: RequestContext,
         event_queue: EventQueue,
     ) -> None:
-        """Process an incoming quiz task."""
+        """
+        Process an incoming quiz task.
+
+        Contract:
+            Preconditions: context holds a message; event_queue is open.
+            Postconditions: One reply message is put on event_queue.
+            Raises: AssertionError if context has no message; model output of an unexpected shape may propagate errors.
+        """
 
         # ── Parse request ─────────────────────────────────────────────
         request_text = ""
-        for part in context.current_request.params.message.parts:
-            if isinstance(part, TextPart):
-                request_text += part.text
+        assert context.message is not None, "A2A request has no message"
+        for part in context.message.parts:
+            # Each Part is a wrapper; the concrete TextPart is in .root
+            if isinstance(part.root, TextPart):
+                request_text += part.root.text
 
         try:
             request_data = json.loads(request_text)
@@ -201,10 +210,7 @@ class QuizAgentExecutor(AgentExecutor):
 
         # ── Emit result ───────────────────────────────────────────────
         await event_queue.enqueue_event(
-            Message(
-                role="agent",
-                parts=[TextPart(text=json.dumps(result, indent=2))],
-            )
+            new_agent_text_message(json.dumps(result, indent=2))
         )
 
     async def cancel(
@@ -212,7 +218,14 @@ class QuizAgentExecutor(AgentExecutor):
         context: RequestContext,
         event_queue: EventQueue,
     ) -> None:
-        """Handle task cancellation, not needed for synchronous quiz tasks."""
+        """
+        Handle task cancellation, not needed for synchronous quiz tasks.
+
+        Contract:
+            Preconditions: context and event_queue come from the A2A server.
+            Postconditions: Nothing changes; requests are not cancellable.
+            Raises: None.
+        """
         pass
 
 
@@ -221,7 +234,15 @@ class QuizAgentExecutor(AgentExecutor):
 # ─────────────────────────────────────────────────────────────────────────────
 
 def create_quiz_server():
-    """Build the A2A Starlette application."""
+    """
+    Build the A2A Starlette application.
+
+    Contract:
+        Preconditions: None.
+        Postconditions: No port is opened.
+        Returns: A new ASGI application serving the quiz agent.
+        Raises: None.
+    """
     request_handler = DefaultRequestHandler(
         agent_executor=QuizAgentExecutor(),
         task_store=InMemoryTaskStore(),

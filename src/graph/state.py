@@ -17,7 +17,8 @@ Key design decisions documented inline.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field, asdict
+import math
+from dataclasses import dataclass, field, asdict, replace
 from typing import Annotated, Any
 
 from langchain_core.messages import BaseMessage
@@ -25,7 +26,10 @@ from langgraph.graph.message import add_messages
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Nested data structures
+# Nested data structures (immutable)
+#
+# Frozen, with collections stored as tuples. Constructors copy lists and
+# to_dict() returns fresh lists, so no caller can change an existing object.
 #
 # These are the complex objects that live inside AgentState.
 # We use @dataclass instead of plain dicts for two reasons:
@@ -33,7 +37,21 @@ from langgraph.graph.message import add_messages
 #   2. Clarity, the structure documents itself
 # ─────────────────────────────────────────────────────────────────────────────
 
-@dataclass
+def _freeze(obj, name):
+    """Replace a list field of a frozen dataclass with a tuple copy."""
+    value = getattr(obj, name)
+    if isinstance(value, list):
+        object.__setattr__(obj, name, tuple(value))
+
+
+def _clamp_score(obj):
+    """Keep obj.score in [0, 1]. Model output is not trusted to respect the range."""
+    value = float(obj.score)
+    value = 0.0 if math.isnan(value) else min(max(value, 0.0), 1.0)
+    object.__setattr__(obj, "score", value)
+
+
+@dataclass(frozen=True)
 class Topic:
     """
     A single topic within the study roadmap.
@@ -47,7 +65,7 @@ class Topic:
     estimated_minutes: int
 
     # Fields with defaults must come after fields without defaults
-    prerequisites: list[str] = field(default_factory=list)
+    prerequisites: tuple[str, ...] = ()
 
     # Status lifecycle:
     #   pending      → not yet studied
@@ -56,13 +74,35 @@ class Topic:
     #   needs_review → quiz failed (score < 0.5)
     status: str = "pending"
 
+    def __post_init__(self):
+        _freeze(self, "prerequisites")
+
     def to_dict(self) -> dict:
-        """Convert to plain dict for JSON serialization."""
-        return asdict(self)
+        """
+        Convert to plain dict for JSON serialization.
+
+        Contract:
+            Preconditions: None.
+            Postconditions: The dict shares no list with self.
+            Returns: A plain dict of all fields.
+            Raises: None.
+        """
+        data = asdict(self)
+        if isinstance(data["prerequisites"], tuple):
+            data["prerequisites"] = list(data["prerequisites"])
+        return data
 
     @classmethod
     def from_dict(cls, data: dict) -> "Topic":
-        """Reconstruct from a plain dict (e.g., after JSON round-trip)."""
+        """
+        Reconstruct from a plain dict (e.g., after JSON round-trip).
+
+        Contract:
+            Preconditions: data has title, description and estimated_minutes.
+            Postconditions: data is not kept or modified.
+            Returns: A new Topic.
+            Raises: KeyError if a required key is missing.
+        """
         return cls(
             title=data["title"],
             description=data["description"],
@@ -72,7 +112,7 @@ class Topic:
         )
 
 
-@dataclass
+@dataclass(frozen=True)
 class StudyRoadmap:
     """
     The full study plan produced by the Curriculum Planner.
@@ -82,11 +122,38 @@ class StudyRoadmap:
     """
     goal: str
     total_weeks: int
-    topics: list[Topic]
+    topics: tuple[Topic, ...]
     weekly_hours: int = 5
 
+    def __post_init__(self):
+        _freeze(self, "topics")
+
+    def with_topic_status(self, index: int, status: str) -> "StudyRoadmap":
+        """
+        Return a copy of this roadmap with one topic's status changed.
+
+        Contract:
+            Preconditions: 0 <= index < len(topics); status is a str.
+            Postconditions: self is unchanged.
+            Returns: A copy differing only in that topic's status.
+            Raises: IndexError if index is out of range.
+        """
+        if not 0 <= index < len(self.topics):
+            raise IndexError(f"no topic at index {index}")
+        topics = list(self.topics)
+        topics[index] = replace(topics[index], status=status)
+        return replace(self, topics=topics)
+
     def to_dict(self) -> dict:
-        """Convert to JSON-serializable dict."""
+        """
+        Convert to JSON-serializable dict.
+
+        Contract:
+            Preconditions: None.
+            Postconditions: The dict shares no list with self.
+            Returns: A plain dict, topics included.
+            Raises: None.
+        """
         return {
             "goal": self.goal,
             "total_weeks": self.total_weeks,
@@ -96,7 +163,15 @@ class StudyRoadmap:
 
     @classmethod
     def from_dict(cls, data: dict) -> "StudyRoadmap":
-        """Reconstruct from a plain dict."""
+        """
+        Reconstruct from a plain dict.
+
+        Contract:
+            Preconditions: data has goal and total_weeks.
+            Postconditions: data is not kept or modified.
+            Returns: A new StudyRoadmap.
+            Raises: KeyError if a required key is missing.
+        """
         return cls(
             goal=data["goal"],
             total_weeks=data["total_weeks"],
@@ -105,15 +180,31 @@ class StudyRoadmap:
         )
 
     def completed_count(self) -> int:
-        """How many topics have been completed."""
+        """
+        How many topics have been completed.
+
+        Contract:
+            Preconditions: None.
+            Postconditions: self is unchanged.
+            Returns: The number of completed topics.
+            Raises: None.
+        """
         return sum(1 for t in self.topics if t.status == "completed")
 
     def is_complete(self) -> bool:
-        """True when all topics are completed or needs_review."""
+        """
+        True when all topics are completed or needs_review.
+
+        Contract:
+            Preconditions: None.
+            Postconditions: self is unchanged.
+            Returns: True iff every topic is completed or needs_review.
+            Raises: None.
+        """
         return all(t.status in ("completed", "needs_review") for t in self.topics)
 
 
-@dataclass
+@dataclass(frozen=True)
 class QuizQuestion:
     """
     One question within a quiz, with the user's answer and grading.
@@ -130,11 +221,21 @@ class QuizQuestion:
     feedback: str = ""          # One sentence of specific feedback from grader
     score: float = 0.0          # 0.0 – 1.0
 
+    def __post_init__(self):
+        _clamp_score(self)
+
     def to_dict(self) -> dict:
+        """
+        Contract:
+            Preconditions: None.
+            Postconditions: self is unchanged.
+            Returns: A new dict of all fields.
+            Raises: None.
+        """
         return asdict(self)
 
 
-@dataclass
+@dataclass(frozen=True)
 class QuizResult:
     """
     The complete result of one quiz session on a single topic.
@@ -143,16 +244,28 @@ class QuizResult:
     The Progress Coach reads this to decide what to do next.
     """
     topic: str
-    questions: list[QuizQuestion]
+    questions: tuple[QuizQuestion, ...]
     score: float            # Average score across all questions (0.0 – 1.0)
-    weak_areas: list[str]   # Concepts the student got wrong or missed
+    weak_areas: tuple[str, ...]   # Concepts the student got wrong or missed
     timestamp: str = ""     # ISO format UTC timestamp
 
+    def __post_init__(self):
+        _freeze(self, "questions")
+        _freeze(self, "weak_areas")
+        _clamp_score(self)
+
     def to_dict(self) -> dict:
+        """
+        Contract:
+            Preconditions: None.
+            Postconditions: The dict shares no list with self.
+            Returns: A new dict of all fields.
+            Raises: None.
+        """
         return {
             "topic": self.topic,
             "score": self.score,
-            "weak_areas": self.weak_areas,
+            "weak_areas": list(self.weak_areas),
             "timestamp": self.timestamp,
             "questions": [q.to_dict() for q in self.questions],
         }
@@ -165,6 +278,12 @@ class QuizResult:
         Called when LangGraph deserializes quiz_results from a SQLite
         checkpoint as raw dicts (msgpack round-trip). This happens when
         resuming a crashed or interrupted session.
+
+        Contract:
+            Preconditions: data is a dict form of a result.
+            Postconditions: Questions are not restored; data is not modified.
+            Returns: A new QuizResult.
+            Raises: TypeError or ValueError if score is not a number.
         """
         return cls(
             topic=data.get("topic", ""),
@@ -175,11 +294,27 @@ class QuizResult:
         )
 
     def passed(self) -> bool:
-        """A score of 0.5 or above is considered a pass."""
+        """
+        A score of 0.5 or above is considered a pass.
+
+        Contract:
+            Preconditions: None.
+            Postconditions: self is unchanged.
+            Returns: True iff score >= 0.5.
+            Raises: None.
+        """
         return self.score >= 0.5
 
     def strong_pass(self) -> bool:
-        """A score of 0.75 or above, ready to move to next topic."""
+        """
+        A score of 0.75 or above, ready to move to next topic.
+
+        Contract:
+            Preconditions: None.
+            Postconditions: self is unchanged.
+            Returns: True iff score >= 0.75.
+            Raises: None.
+        """
         return self.score >= 0.75
 
 
@@ -301,6 +436,12 @@ def initial_state(
 
     Returns:
         A dict matching the AgentState schema with all fields initialized.
+
+    Contract:
+        Preconditions: goal, session_id and study_materials_path are str.
+        Postconditions: No roadmap, results or errors; index 0.
+        Returns: A new state dict with new lists.
+        Raises: None.
     """
     return {
         "messages": [],                     # No messages yet
@@ -331,8 +472,14 @@ def get_current_topic(state: dict) -> "Topic | None":
         topic = get_current_topic(state)
         if topic is None:
             return {"error": "No current topic"}
-    
+
     Handles dict or dataclass roadmap (msgpack deserialization returns dicts).
+
+    Contract:
+        Preconditions: state is a state dict.
+        Postconditions: state is unchanged.
+        Returns: The topic at the current index, or None.
+        Raises: None.
     """
     roadmap = state.get("roadmap")
     if roadmap is None:
@@ -363,6 +510,12 @@ def get_latest_quiz_result(state: dict) -> QuizResult | None:
     LangGraph may deserialize quiz_results as a list of plain dicts.
 
     Usage in the progress_coach node to analyze the just-completed quiz.
+
+    Contract:
+        Preconditions: state is a state dict.
+        Postconditions: state is unchanged.
+        Returns: The last QuizResult, or None.
+        Raises: None.
     """
     results = state.get("quiz_results", [])
     if not results:
@@ -384,8 +537,14 @@ def session_is_complete(state: dict) -> bool:
 
     Used by the conditional edge function to decide whether to loop
     back to the explainer or end the session.
-    
+
     Handles dict or dataclass roadmap (msgpack deserialization returns dicts).
+
+    Contract:
+        Preconditions: state is a state dict.
+        Postconditions: state is unchanged.
+        Returns: True iff there is no roadmap or no topic left.
+        Raises: None.
     """
     roadmap = state.get("roadmap")
     if roadmap is None:

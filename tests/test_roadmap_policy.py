@@ -47,7 +47,7 @@ def test_blocks_invalid_roadmaps(where, key, value, field):
 def test_accepts_limits_and_earlier_prerequisite(weeks, hours):
     data = dict(sample(), total_weeks=weeks, weekly_hours=hours)
     plan = parse_roadmap_json(json.dumps(data))
-    assert plan.topics[1].prerequisites == ["Functions"]
+    assert plan.topics[1].prerequisites == ("Functions",)
 
 
 @pytest.mark.parametrize("source", ["", "require plan.weeks >= ;", "require plan.weeks == true;",

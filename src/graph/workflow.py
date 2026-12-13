@@ -41,7 +41,15 @@ from graph.state import AgentState, session_is_complete
 # ─────────────────────────────────────────────────────────────────────────────
 
 def route_after_planner(state: dict) -> str:
-    """Only a successfully generated roadmap can reach human approval."""
+    """
+    Only a successfully generated roadmap can reach human approval.
+
+    Contract:
+        Preconditions: state is a state dict.
+        Postconditions: state is unchanged.
+        Returns: 'end' if there is an error, else 'human_approval'.
+        Raises: None.
+    """
     return "end" if state.get("error") else "human_approval"
 
 
@@ -52,6 +60,12 @@ def route_after_approval(state: dict) -> str:
     Returns:
         "explainer"         : user approved the plan, start studying
         "curriculum_planner", user rejected, generate a new plan
+
+    Contract:
+        Preconditions: state is a state dict.
+        Postconditions: state is unchanged.
+        Returns: 'explainer' if approved, else 'curriculum_planner'.
+        Raises: None.
     """
     if state.get("approved", False):
         return "explainer"
@@ -65,6 +79,12 @@ def route_after_coach(state: dict) -> str:
     Returns:
         "explainer", more topics remain
         "end"      : all topics have been covered
+
+    Contract:
+        Preconditions: state is a state dict.
+        Postconditions: state is unchanged.
+        Returns: 'end' if no topic is left, else 'explainer'.
+        Raises: None.
     """
     if session_is_complete(state):
         return "end"
@@ -88,6 +108,12 @@ def build_graph(db_path: str = "data/checkpoints.db", interrupt_before: list | N
 
     The human_approval_node uses interrupt() to pause execution
     and wait for user input before proceeding.
+
+    Contract:
+        Preconditions: db_path is a writable file path; interrupt_before is None or node names.
+        Postconditions: The checkpoint database is open for the life of the graph.
+        Returns: A compiled graph.
+        Raises: sqlite3 or OSError if the database cannot be opened.
     """
     # Ensure the data directory exists
     Path("data").mkdir(exist_ok=True)

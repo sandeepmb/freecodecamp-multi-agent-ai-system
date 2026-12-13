@@ -57,8 +57,8 @@ class TestParseRoadmapJson:
     def test_prerequisites_are_parsed(self):
         """Prerequisites from JSON should appear in Topic objects."""
         result = parse_roadmap_json(self._valid_json(n_topics=3, include_prereqs=True))
-        assert result.topics[1].prerequisites == ["Topic 1"]
-        assert result.topics[2].prerequisites == ["Topic 2"]
+        assert result.topics[1].prerequisites == ("Topic 1",)
+        assert result.topics[2].prerequisites == ("Topic 2",)
 
     def test_topic_status_defaults_to_pending(self):
         """All topics should start with status='pending'."""

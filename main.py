@@ -27,7 +27,14 @@ from observability.langfuse_setup import get_langfuse_config, flush_langfuse
 
 
 def print_session_summary(result: dict) -> None:
-    """Print a summary of the completed session."""
+    """
+    Print a summary of the completed session.
+
+    Contract:
+        Preconditions: result is a final graph state.
+        Postconditions: A summary is printed if there are quiz results; result is unchanged.
+        Raises: None.
+    """
     # After SqliteSaver round-trip, roadmap and quiz_results may be plain dicts.
     # Coerce them back to dataclasses before accessing attributes.
     raw_roadmap = result.get("roadmap")
@@ -72,7 +79,14 @@ def print_session_summary(result: dict) -> None:
 
 
 def run_session(goal: str, session_id: str | None = None) -> None:
-    """Run a complete interactive study session with Langfuse tracing."""
+    """
+    Run a complete interactive study session with Langfuse tracing.
+
+    Contract:
+        Preconditions: goal is a str; session_id is None (new) or an existing session.
+        Postconditions: The session runs until it ends or fails.
+        Raises: Errors of a new session propagate; resume errors are printed.
+    """
     is_resume = session_id is not None
     if not session_id:
         session_id = str(uuid.uuid4())[:8]

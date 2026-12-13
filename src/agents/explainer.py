@@ -73,6 +73,12 @@ def tool_list_files() -> list[str]:
     List all available study note files in the notes directory.
     Returns filenames like ['closures.md', 'decorators.md'].
     Call this FIRST to discover what materials exist before reading any file.
+
+    Contract:
+        Preconditions: None.
+        Postconditions: No file changes.
+        Returns: Names of the Markdown notes.
+        Raises: None.
     """
     return list_study_files()
 
@@ -85,6 +91,12 @@ def tool_read_file(filename: str) -> str:
         filename: Exact filename as returned by tool_list_files().
                   Example: 'closures.md' or 'python_basics.md'
     Returns the full file text, or an error string if not found.
+
+    Contract:
+        Preconditions: filename is a str.
+        Postconditions: Only .md files inside the notes directory are read.
+        Returns: The file text, or an error message.
+        Raises: None.
     """
     return read_study_file(filename)
 
@@ -97,6 +109,12 @@ def tool_search_notes(query: str) -> str:
     Args:
         query: Search term (case-insensitive). Example: 'nonlocal', 'closure'
     Returns a JSON string with matching lines and their file locations.
+
+    Contract:
+        Preconditions: query is a str.
+        Postconditions: At most 20 matches are reported.
+        Returns: JSON matches, or 'No matches found.'
+        Raises: None.
     """
     results = search_notes(query)
     if not results:
@@ -112,6 +130,12 @@ def tool_memory_get(session_id: str, key: str) -> str:
         session_id: The current session ID (from state).
         key: The memory key to look up. Example: 'explained_topics'
     Returns the stored value, or 'null' if not found.
+
+    Contract:
+        Preconditions: session_id and key are str.
+        Postconditions: Memory is unchanged.
+        Returns: The stored value, or 'null'.
+        Raises: None.
     """
     return memory_get(session_id, key)
 
@@ -125,6 +149,12 @@ def tool_memory_set(session_id: str, key: str, value: str) -> str:
         key: Descriptive key name. Example: 'explained_topics'
         value: String value. Use JSON for complex data.
     Returns a confirmation message.
+
+    Contract:
+        Preconditions: session_id, key and value are str.
+        Postconditions: value is stored under (session_id, key).
+        Returns: A confirmation message.
+        Raises: None.
     """
     return memory_set(session_id, key, value)
 
@@ -139,6 +169,10 @@ EXPLAINER_TOOLS = [
 ]
 
 # Map tool names to functions for dispatch
+# The model sees each tool's description; keep the developer contract out of it.
+for _tool in EXPLAINER_TOOLS:
+    _tool.description = _tool.description.split("Contract:")[0].strip()
+
 TOOL_MAP = {t.name: t for t in EXPLAINER_TOOLS}
 
 
@@ -192,6 +226,12 @@ def execute_tool_call(tool_call: dict) -> str:
         String result to be put into a ToolMessage.
         Never raises, errors are returned as strings so the LLM
         can see what went wrong and potentially recover.
+
+    Contract:
+        Preconditions: tool_call has 'name' and 'args'.
+        Postconditions: At most one tool runs.
+        Returns: Its result, or an error message, as a str.
+        Raises: KeyError if tool_call lacks a key; tool errors are returned.
     """
     name = tool_call["name"]
     args = tool_call["args"]
@@ -232,6 +272,12 @@ def explainer_node(state: dict) -> dict:
         3. Call LLM again with updated message list
         4. Repeat until LLM produces response with no tool calls
         5. That final response is the explanation
+
+    Contract:
+        Preconditions: state has a roadmap and a valid current_topic_index.
+        Postconditions: At most 8 model calls are made.
+        Returns: A partial state with the conversation, or an 'error'.
+        Raises: Model call failures are returned as 'error'.
     """
     # ── Get current topic ─────────────────────────────────────────────
     topic = get_current_topic(state)

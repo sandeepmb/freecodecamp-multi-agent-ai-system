@@ -66,6 +66,12 @@ st.set_page_config(
 # ── Session state initialisation ──────────────────────────────────────────────
 
 def init_state():
+    """
+    Contract:
+        Preconditions: A Streamlit session is running.
+        Postconditions: Every missing key gets its default; others are kept.
+        Raises: None.
+    """
     defaults = {
         "screen": "GOAL_INPUT",
         "session_id": None,
@@ -95,10 +101,23 @@ init_state()
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
 def go_to(screen: str):
+    """
+    Contract:
+        Preconditions: screen is a screen name.
+        Postconditions: The current screen is screen.
+        Raises: None.
+    """
     st.session_state.screen = screen
 
 
 def get_roadmap() -> StudyRoadmap | None:
+    """
+    Contract:
+        Preconditions: Streamlit session state is initialised.
+        Postconditions: Session state is unchanged.
+        Returns: The roadmap as a StudyRoadmap, or None.
+        Raises: None.
+    """
     r = st.session_state.roadmap
     if r is None:
         return None
@@ -108,7 +127,15 @@ def get_roadmap() -> StudyRoadmap | None:
 
 
 def extract_explanation(messages: list) -> str:
-    """Get the Explainer's final response, last AIMessage with no tool calls."""
+    """
+    Get the Explainer's final response, last AIMessage with no tool calls.
+
+    Contract:
+        Preconditions: messages is a list of messages.
+        Postconditions: messages is unchanged.
+        Returns: The last AI text without tool calls, or ''.
+        Raises: None.
+    """
     from langchain_core.messages import AIMessage
     for msg in reversed(messages):
         if isinstance(msg, AIMessage) and msg.content and not getattr(msg, "tool_calls", None):
@@ -117,7 +144,15 @@ def extract_explanation(messages: list) -> str:
 
 
 def extract_coaching(messages: list) -> str:
-    """Get the latest coaching message."""
+    """
+    Get the latest coaching message.
+
+    Contract:
+        Preconditions: messages is a list of messages.
+        Postconditions: messages is unchanged.
+        Returns: The last non-empty AI text, or ''.
+        Raises: None.
+    """
     from langchain_core.messages import AIMessage
     for msg in reversed(messages):
         if isinstance(msg, AIMessage) and msg.content:
@@ -126,7 +161,15 @@ def extract_coaching(messages: list) -> str:
 
 
 def get_topic_info(result: dict, idx: int):
-    """Return (title, description) for topic at idx from result or session state."""
+    """
+    Return (title, description) for topic at idx from result or session state.
+
+    Contract:
+        Preconditions: result is a graph state; idx >= 0.
+        Postconditions: Nothing changes.
+        Returns: (title, description), or ('', '').
+        Raises: None.
+    """
     roadmap = result.get("roadmap") or st.session_state.roadmap
     rm = roadmap
     if isinstance(rm, dict):
@@ -140,6 +183,12 @@ def get_topic_info(result: dict, idx: int):
 
 
 def new_session():
+    """
+    Contract:
+        Preconditions: Streamlit session state is initialised.
+        Postconditions: All session keys are reset.
+        Raises: None.
+    """
     for key in list(st.session_state.keys()):
         del st.session_state[key]
     init_state()
@@ -150,6 +199,11 @@ def new_session():
 def start_session(goal: str):
     """
     Start a new session. Runs: curriculum_planner → human_approval (interrupt).
+
+    Contract:
+        Preconditions: goal is nonblank.
+        Postconditions: Shows the roadmap for approval, or records an error.
+        Raises: Graph errors propagate.
     """
     session_id = str(uuid.uuid4())[:8]
     config = get_langfuse_config(session_id)
@@ -184,6 +238,11 @@ def approve_roadmap(approved: bool):
     If rejected:
         Graph runs: human_approval_node → curriculum_planner → interrupt
         New roadmap is shown.
+
+    Contract:
+        Preconditions: A graph is paused for approval; approved is a bool.
+        Postconditions: Moves to the explanation, a new plan, or records an error.
+        Raises: Graph errors propagate.
     """
     decision = "yes" if approved else "no"
 
@@ -238,10 +297,15 @@ def advance_after_quiz(quiz_result: QuizResult):
     1. Inject the QuizResult into the checkpoint as if quiz_generator ran.
     2. Resume graph from progress_coach → (explainer or END).
     3. If explainer runs (more topics), pause again before next quiz_generator.
+
+    Contract:
+        Preconditions: quiz_result belongs to the paused topic.
+        Postconditions: Progress is checkpointed; moves to the next topic or completion.
+        Raises: Graph errors propagate.
     """
     config = st.session_state.graph_config
     existing = st.session_state.quiz_results
-    all_weak = list(set(st.session_state.weak_areas + quiz_result.weak_areas))
+    all_weak = list(dict.fromkeys([*st.session_state.weak_areas, *quiz_result.weak_areas]))
 
     # Tell LangGraph that quiz_generator has already run with this result.
     # This sets the checkpoint state as if quiz_generator_node returned normally.
@@ -307,6 +371,12 @@ def advance_after_quiz(quiz_result: QuizResult):
 # ── Screens ───────────────────────────────────────────────────────────────────
 
 def screen_goal_input():
+    """
+    Contract:
+        Preconditions: Streamlit session state is initialised.
+        Postconditions: The goal form is shown and its controls are handled.
+        Raises: None.
+    """
     st.title("🎓 Learning Accelerator")
     st.markdown(
         "Enter a learning goal and the system will build a personalised "
@@ -336,6 +406,12 @@ def screen_goal_input():
 
 
 def screen_roadmap_approval():
+    """
+    Contract:
+        Preconditions: Streamlit session state is initialised.
+        Postconditions: The proposed plan is shown and its controls are handled.
+        Raises: None.
+    """
     st.title("📋 Your Study Plan")
     rm = get_roadmap()
 
@@ -374,6 +450,12 @@ def screen_roadmap_approval():
 
 
 def screen_explaining():
+    """
+    Contract:
+        Preconditions: Streamlit session state is initialised.
+        Postconditions: The explanation is shown and its controls are handled.
+        Raises: None.
+    """
     rm = get_roadmap()
     total = len(rm.topics) if rm else 1
     idx = st.session_state.current_topic_index
@@ -403,6 +485,12 @@ def screen_explaining():
 
 
 def screen_quizzing():
+    """
+    Contract:
+        Preconditions: Streamlit session state is initialised.
+        Postconditions: The quiz is shown and its controls are handled.
+        Raises: None.
+    """
     questions = st.session_state.quiz_questions
     q_idx = st.session_state.current_question_idx
     total_q = len(questions)
@@ -494,6 +582,12 @@ def screen_quizzing():
 
 
 def screen_complete():
+    """
+    Contract:
+        Preconditions: Streamlit session state is initialised.
+        Postconditions: The summary is shown and its controls are handled.
+        Raises: None.
+    """
     st.title("🎉 Session Complete!")
     st.markdown("---")
 
@@ -536,6 +630,12 @@ def screen_complete():
 # ── Error banner ──────────────────────────────────────────────────────────────
 
 def display_error():
+    """
+    Contract:
+        Preconditions: Streamlit session state is initialised.
+        Postconditions: The current error, if any is shown and its controls are handled.
+        Raises: None.
+    """
     if st.session_state.error:
         st.error(f"Something went wrong: {st.session_state.error}")
         if st.button("← Start over"):

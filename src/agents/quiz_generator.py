@@ -102,6 +102,12 @@ def generate_questions(topic: str, explanation: str, n: int = 3) -> list[dict]:
     Returns:
         List of question dicts with keys: question, expected_answer, difficulty.
         Falls back to one generic question if LLM output can't be parsed.
+
+    Contract:
+        Preconditions: topic and explanation are str; n >= 1.
+        Postconditions: One model call is attempted; the count returned is chosen by the model.
+        Returns: Question dicts; one fallback question on model or JSON failure.
+        Raises: Errors from building the Ollama client propagate.
     """
     llm = ChatOllama(
         model=MODEL_NAME,
@@ -155,6 +161,12 @@ def grade_answer(question: str, expected: str, student_answer: str) -> dict:
         Dict with keys: correct (bool), score (float), feedback (str),
         missing_concept (str).
         Returns a safe default if LLM output can't be parsed.
+
+    Contract:
+        Preconditions: question, expected and student_answer are str.
+        Postconditions: One model call is attempted.
+        Returns: The model's grade dict, or a default on failure.
+        Raises: Errors from building the Ollama client propagate.
     """
     # Very low temperature, grading should be consistent and analytical
     llm = ChatOllama(
@@ -215,6 +227,12 @@ def run_quiz(topic: str, explanation: str) -> QuizResult:
 
     Returns:
         QuizResult with questions, scores, and identified weak areas.
+
+    Contract:
+        Preconditions: topic and explanation are str; a user can answer on standard input.
+        Postconditions: Each question is asked once and graded.
+        Returns: An immutable QuizResult.
+        Raises: EOFError if input ends; KeyError for a question missing a field.
     """
     print(f"\n{'='*60}")
     print(f"Quiz: {topic}")
@@ -301,6 +319,12 @@ def quiz_generator_node(state: dict) -> dict:
         state["quiz_results"]        : appends the new QuizResult
         state["weak_areas"]          : accumulated weak areas (deduplicated)
         state["error"]               : error string on failure
+
+    Contract:
+        Preconditions: state has a roadmap and current_topic_index.
+        Postconditions: state is not modified; one result is appended in the returned copy.
+        Returns: A partial state, or one holding 'error'.
+        Raises: As run_quiz.
     """
     topic = get_current_topic(state)
     if topic is None:
@@ -325,8 +349,8 @@ def quiz_generator_node(state: dict) -> dict:
 
     # Accumulate results
     existing_results = state.get("quiz_results", [])
-    all_weak_areas = list(set(
-        state.get("weak_areas", []) + quiz_result.weak_areas
+    all_weak_areas = list(dict.fromkeys(
+        [*state.get("weak_areas", []), *quiz_result.weak_areas]
     ))
 
     return {

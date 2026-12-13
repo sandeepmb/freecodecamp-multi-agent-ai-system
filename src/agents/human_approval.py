@@ -44,6 +44,12 @@ def human_approval_node(state: dict) -> dict:
     When approved=False, the conditional edge routes back to the
     Curriculum Planner to generate a new roadmap.
     When approved=True, the graph continues to the Explainer.
+
+    Contract:
+        Preconditions: state is the graph state, inside a graph with a checkpointer.
+        Postconditions: Execution pauses until resumed, unless there is no roadmap.
+        Returns: A partial state whose 'approved' reflects the answer.
+        Raises: LangGraph's interrupt signal when pausing.
     """
     roadmap: StudyRoadmap | None = state.get("roadmap")
 

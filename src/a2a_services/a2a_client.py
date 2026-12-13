@@ -36,6 +36,12 @@ def discover_agent(base_url: str) -> dict:
 
     Returns:
         The parsed Agent Card dict, or {} if unreachable.
+
+    Contract:
+        Preconditions: base_url is the root URL of a service.
+        Postconditions: One GET of its Agent Card is attempted.
+        Returns: The card as a dict, or {} on any failure.
+        Raises: None; failures give {}.
     """
     card_url = f"{base_url.rstrip('/')}/.well-known/agent-card.json"
     try:
@@ -56,61 +62,56 @@ def send_task(
     """
     Submit a task to an A2A agent and return the result.
 
-    Constructs a JSON-RPC 2.0 tasks/send request, sends it,
+    Constructs a JSON-RPC 2.0 message/send request, sends it,
     and extracts the result text from the response envelope.
 
     Args:
         base_url:     Agent base URL.
         message_text: JSON string payload for the task.
-        task_id:      Optional task ID (auto-generated if not provided).
+        task_id:      Optional message ID (auto-generated if not provided).
         timeout:      Seconds to wait before giving up.
 
     Returns:
         Parsed result dict from the agent, or {"error": ...} on failure.
+
+    Contract:
+        Preconditions: base_url is a service root URL; message_text is a str; timeout > 0; task_id is None or unique.
+        Postconditions: One message/send request is attempted.
+        Returns: The decoded reply, or {'error': ...} on any failure.
+        Raises: None; failures are returned.
     """
     payload = {
         "jsonrpc": "2.0",
         "id":      1,
-        "method":  "tasks/send",
+        "method":  "message/send",
         "params": {
-            "id":      task_id or str(uuid.uuid4()),
             "message": {
-                "role":  "user",
-                "parts": [{"type": "text", "text": message_text}],
+                "messageId": task_id or str(uuid.uuid4()),
+                "role":      "user",
+                "parts":     [{"kind": "text", "text": message_text}],
             },
         },
     }
 
-    url = f"{base_url.rstrip('/')}/tasks/send"
+    url = f"{base_url.rstrip('/')}/"
     try:
         response = httpx.post(url, json=payload, timeout=timeout)
         response.raise_for_status()
         data = response.json()
 
-        # Extract text from the A2A response envelope
-        # Structure: result.artifacts[0].parts[0].text
-        result = data.get("result", {})
-        artifacts = result.get("artifacts", [])
-        if artifacts:
-            for part in artifacts[0].get("parts", []):
-                if part.get("type") == "text":
-                    try:
-                        return json.loads(part["text"])
-                    except json.JSONDecodeError:
-                        return {"text": part["text"]}
+        # JSON-RPC reports failures in the body, with HTTP status 200
+        if "error" in data:
+            return {"error": f"A2A task failed: {data['error'].get('message')}"}
 
-        # Fallback: check status message
-        status = result.get("status", {})
-        if status:
-            msg = status.get("message", {})
-            for part in msg.get("parts", []):
-                if part.get("type") == "text":
-                    try:
-                        return json.loads(part["text"])
-                    except json.JSONDecodeError:
-                        return {"text": part["text"]}
+        # The services reply with a Message: result.parts[].text
+        for part in data.get("result", {}).get("parts", []):
+            if part.get("kind") == "text":
+                try:
+                    return json.loads(part["text"])
+                except json.JSONDecodeError:
+                    return {"text": part["text"]}
 
-        return result
+        return {"error": "A2A reply contained no text part"}
 
     except httpx.TimeoutException:
         return {"error": f"Quiz service timed out after {timeout}s"}
@@ -146,6 +147,12 @@ def delegate_quiz_task(
           score:    average score (only when graded)
           weak_areas: list of missed concepts (only when graded)
           questions: list of question dicts (always present on success)
+
+    Contract:
+        Preconditions: topic and explanation are str; answers is None or a list of str; quiz_service_url is a root URL.
+        Postconditions: The request carries all of them, with None sent as [].
+        Returns: Questions or grades, or {'error': ...}.
+        Raises: None.
     """
     payload = json.dumps({
         "topic":       topic,
@@ -166,6 +173,12 @@ def is_quiz_service_available(
     fall back to the local quiz generator.
 
     Returns True if the Agent Card can be fetched, False otherwise.
+
+    Contract:
+        Preconditions: quiz_service_url is a root URL.
+        Postconditions: Nothing changes.
+        Returns: True iff an Agent Card was fetched.
+        Raises: None.
     """
     card = discover_agent(quiz_service_url)
     return bool(card)
@@ -198,6 +211,12 @@ def request_study_assistance(
           topic:      the topic
           assistance: supplementary explanation text
           status:     "complete" | "error"
+
+    Contract:
+        Preconditions: topic and explanation are str; weak_areas is None or a list of str; study_buddy_url is a root URL.
+        Postconditions: One request with a 180 s timeout is attempted.
+        Returns: The assistance reply, or {'error': ...}.
+        Raises: None.
     """
     payload = json.dumps({
         "topic":       topic,
@@ -211,6 +230,14 @@ def request_study_assistance(
 def is_study_buddy_available(
     study_buddy_url: str = STUDY_BUDDY_URL,
 ) -> bool:
-    """Check if the CrewAI Study Buddy service is reachable."""
+    """
+    Check if the CrewAI Study Buddy service is reachable.
+
+    Contract:
+        Preconditions: study_buddy_url is a root URL.
+        Postconditions: Nothing changes.
+        Returns: True iff an Agent Card was fetched.
+        Raises: None.
+    """
     card = discover_agent(study_buddy_url)
     return bool(card)
