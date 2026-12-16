@@ -267,16 +267,25 @@ Replace or add Markdown files in `study_materials/sample_notes/`. The Explainer 
 
 ## Configuration reference
 
-See `.env.example` for all settings. Key toggles:
+Copy `.env.example` to `.env` and adjust the settings for your local setup.
+The Langfuse keys are optional; leave them blank to run without tracing.
+Do not commit real credentials.
 
 | Variable | Default | Effect |
 |---|---|---|
 | `OLLAMA_MODEL` | `qwen2.5:7b` | Model for all agents |
-| `USE_A2A_QUIZ` | `true` | Route quiz tasks to the A2A service |
-| `USE_STUDY_BUDDY` | `true` | Call CrewAI Study Buddy for low scores |
+| `OLLAMA_BASE_URL` | `http://localhost:11434` | Ollama server URL |
 | `CHECKPOINT_DB` | `data/checkpoints.db` | SQLite path for checkpoints |
+| `NOTES_PATH` | `study_materials/sample_notes` | Directory read by the filesystem MCP server |
+| `QUIZ_SERVICE_URL` | `http://localhost:9001` | Quiz A2A service URL |
+| `STUDY_BUDDY_URL` | `http://localhost:9002` | Study Buddy A2A service URL |
+| `USE_A2A_QUIZ` | `true` | Use the quiz A2A integration; set `false` for local quiz generation |
+| `USE_STUDY_BUDDY` | `true` | Enable Study Buddy A2A support for low scores |
+| `LANGFUSE_PUBLIC_KEY` | *(empty)* | Optional Langfuse public key |
+| `LANGFUSE_SECRET_KEY` | *(empty)* | Optional Langfuse secret key |
+| `LANGFUSE_HOST` | `http://localhost:3000` | Langfuse server URL |
 
-Never commit your `.env` file. Keep it in `.gitignore`.
+See [.env.example](.env.example) for the complete local configuration template.
 
 ---
 
