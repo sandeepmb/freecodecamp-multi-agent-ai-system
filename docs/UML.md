@@ -88,6 +88,20 @@ classDiagram
         -tuple _rules
         +run(stream) ZoneState
     }
+    class ZoneTelemetryEngine {
+        -tuple _rules
+        -TelemetryRepository _repository
+        +process(record) ZoneEvaluation
+        +consume(zone_id, stream) tuple
+        +snapshot() SystemGrid
+    }
+    class TelemetryRepository {
+        -dict _states
+        -RLock _lock
+        +append(evaluation) ZoneState
+        +get_zone_state(zone_id) ZoneState
+        +snapshot() SystemGrid
+    }
     class Rule {
         <<immutable>>
         +str field
@@ -100,23 +114,40 @@ classDiagram
     SystemGrid "1" *-- "0..*" ZoneState
     ZoneAgentWorker ..> Rule : evaluates
     ZoneAgentWorker ..> ZoneState : produces
+    ZoneTelemetryEngine ..> Rule : evaluates
+    ZoneTelemetryEngine --> TelemetryRepository : publishes to
+    TelemetryRepository *-- ZoneState : stores
 ```
 
 ```mermaid
 sequenceDiagram
     participant Caller
     participant Pool as ThreadPoolExecutor
-    participant North as ZoneAgentWorker(north)
-    participant South as ZoneAgentWorker(south)
-    Caller->>Pool: submit one stream per zone
-    par zone streams consumed concurrently
-        Pool->>North: run(north_stream)
-        North-->>Pool: immutable ZoneState
+    participant Engine as ZoneTelemetryEngine
+    participant Repo as TelemetryRepository
+    Caller->>Pool: submit one consume task per zone
+    par north stream
+        Pool->>Engine: consume("north", stream)
+        loop each record
+            Engine->>Engine: evaluate compiled rules
+            Engine->>Repo: append(evaluation)
+            Repo->>Repo: lock, check sequence, replace state
+            Repo-->>Engine: updated ZoneState
+        end
     and
-        Pool->>South: run(south_stream)
-        South-->>Pool: immutable ZoneState
+        Pool->>Engine: consume("south", stream)
+        loop each record
+            Engine->>Engine: evaluate compiled rules
+            Engine->>Repo: append(evaluation)
+            Repo->>Repo: lock, check sequence, replace state
+            Repo-->>Engine: updated ZoneState
+        end
     end
-    Pool-->>Caller: states sorted by zone ID
+    Pool-->>Caller: tasks complete
+    Caller->>Engine: snapshot()
+    Engine->>Repo: snapshot()
+    Repo-->>Engine: sorted SystemGrid
+    Engine-->>Caller: immutable snapshot
 ```
 
 ## Policy language

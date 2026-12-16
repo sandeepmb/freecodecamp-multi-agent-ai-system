@@ -135,6 +135,49 @@ The engine and repository are implemented in
 uses a thread pool for independent zone streams; records within each consumed
 stream retain their order.
 
+## Worked example: policy to telemetry result
+
+Consider this zone policy:
+
+```text
+require zone.temperature_c <= 40;
+require zone.over_capacity == false;
+```
+
+For the first line, the token DFA reads
+`REQUIRE → FIELD_ID → OPERATOR → VALUE → SEMICOLON` and ends in `q5`.
+ANTLR builds a typed `Rule` for the AST. The zone compiler confirms that the
+field belongs to the zone domain and the integer value is compatible with
+`<=`.
+
+Now process `TelemetryRecord("north", 0, 42, 11, 10)`:
+
+| Fact | Value |
+| --- | --- |
+| `zone.temperature_c` | `42` |
+| `zone.occupancy` | `11` |
+| `zone.capacity` | `10` |
+| `zone.over_capacity` | `true` |
+
+The evaluator returns two violations: `zone.temperature_c <= 40` and
+`zone.over_capacity == false`. The evaluation is still appended to the
+repository because a rule violation is recorded data, not an engine failure.
+The repository lock protects the sequence check and append.
+
+## Suggested five-slide presentation
+
+1. **Project and formal-methods map** — show where the session workflow,
+   policy language, and live telemetry engine fit in RuleMesh.
+2. **Study-session FSM** — explain planner error handling, learner approval
+   and rejection, and the loop to the next topic.
+3. **Policy DFA** — walk through
+   `REQUIRE → FIELD_ID → OPERATOR → VALUE → SEMICOLON` and point out the
+   accepting and rejecting states.
+4. **AST to telemetry** — use the worked example above to show parsing,
+   typed-rule validation, and evaluation against one record.
+5. **Thread-safe execution** — show independent zone streams running in
+   parallel and the repository lock protecting each shared append.
+
 ## Short presentation talk track
 
 > Three finite-state views explain RuleMesh. The session FSM shows how a
