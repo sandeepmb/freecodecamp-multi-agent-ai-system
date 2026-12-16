@@ -1,5 +1,8 @@
 # UML diagrams
 
+For finite-state and policy-DFA models of the workflow and rule engine, see
+[Formal models](FORMAL_MODELS.md).
+
 ## Domain model
 
 ```mermaid
