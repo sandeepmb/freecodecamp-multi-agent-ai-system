@@ -38,6 +38,7 @@ Run standalone for testing:
 """
 
 from datetime import datetime, timezone
+from threading import RLock
 from mcp.server.fastmcp import FastMCP
 
 mcp = FastMCP("Memory Server")
@@ -53,6 +54,7 @@ mcp = FastMCP("Memory Server")
 # ─────────────────────────────────────────────────────────────────────────────
 
 _store: dict[str, dict] = {}
+_store_lock = RLock()
 
 
 def _now_iso() -> str:
@@ -90,14 +92,11 @@ def memory_set(session_id: str, key: str, value: str) -> str:
         Returns: A confirmation message.
         Raises: None.
     """
-    if session_id not in _store:
-        _store[session_id] = {}
-
-    _store[session_id][key] = {
-        "value": value,
-        "updated_at": _now_iso(),
-    }
-    return f"Stored '{key}' for session '{session_id}' at {_store[session_id][key]['updated_at']}"
+    with _store_lock:
+        updated_at = _now_iso()
+        session = _store.setdefault(session_id, {})
+        session[key] = {"value": value, "updated_at": updated_at}
+    return f"Stored '{key}' for session '{session_id}' at {updated_at}"
 
 
 @mcp.tool()
@@ -120,11 +119,9 @@ def memory_get(session_id: str, key: str) -> str:
         Returns: The value, or 'null'.
         Raises: None.
     """
-    session = _store.get(session_id, {})
-    entry = session.get(key)
-    if entry is None:
-        return "null"
-    return entry["value"]
+    with _store_lock:
+        entry = _store.get(session_id, {}).get(key)
+        return "null" if entry is None else entry["value"]
 
 
 @mcp.tool()
@@ -148,7 +145,8 @@ def memory_list_keys(session_id: str) -> list[str]:
         Returns: A new list of keys.
         Raises: None.
     """
-    return list(_store.get(session_id, {}).keys())
+    with _store_lock:
+        return list(_store.get(session_id, {}).keys())
 
 
 @mcp.tool()
@@ -172,11 +170,12 @@ def memory_delete(session_id: str, key: str) -> str:
         Returns: A message saying whether it was deleted.
         Raises: None.
     """
-    session = _store.get(session_id, {})
-    if key in session:
-        del session[key]
-        return f"Deleted '{key}' from session '{session_id}'"
-    return f"Key '{key}' not found in session '{session_id}', nothing deleted"
+    with _store_lock:
+        session = _store.get(session_id, {})
+        if key in session:
+            del session[key]
+            return f"Deleted '{key}' from session '{session_id}'"
+        return f"Key '{key}' not found in session '{session_id}', nothing deleted"
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -201,7 +200,11 @@ def get_session_summary(session_id: str) -> str:
         Returns: A Markdown summary.
         Raises: None.
     """
-    session = _store.get(session_id, {})
+    with _store_lock:
+        session = {
+            key: entry.copy()
+            for key, entry in _store.get(session_id, {}).items()
+        }
     if not session:
         return f"# Session Memory: {session_id}\n\nNo data stored yet."
 

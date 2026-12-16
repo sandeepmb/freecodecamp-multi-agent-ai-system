@@ -3,14 +3,22 @@
 ## Scope
 
 The zone simulation is a separate subsystem; it does not change the existing
-LangGraph study workflow. It consumes finite or lazily generated telemetry
-iterables. Each zone is assigned one `ZoneAgentWorker` in a
-`ThreadPoolExecutor`; events within a zone are processed sequentially, while
-different zones run concurrently.
+LangGraph study workflow. `ZoneTelemetryEngine` also supports pull-driven live
+records: call `process(record)` as each reading arrives or pass an iterable to
+`consume(zone_id, stream)`. Each record is evaluated immediately against the
+compiled policy AST and its immutable evaluation is appended to a
+`TelemetryRepository`. `snapshot()` returns the latest consistent grid.
+
+The batch runner uses one worker per zone in a `ThreadPoolExecutor`; records
+within a zone are processed sequentially, while different zones run
+concurrently. All workers share the repository, whose lock makes the
+read-check-append update atomic and prevents lost updates or duplicate/out-of-
+order sequence numbers for a zone.
 
 The current simulator is deterministic and local. It does not connect to
-physical sensors or start a permanent background service. A long-running
-sensor integration would need an explicit lifecycle and cancellation API.
+physical sensors or start a permanent background service; a caller can feed
+records from its own source. A long-running sensor integration would need an
+explicit lifecycle and cancellation API.
 
 ## Policy language
 
@@ -60,6 +68,10 @@ for zone_id in grid.zone_ids():
 '@ | python -
 ```
 
+For incremental records, construct a `ZoneTelemetryEngine(policy)` and call
+`process(TelemetryRecord(...))` as readings arrive. Its repository is safe to
+share between threads; call `snapshot()` to read a consistent immutable view.
+
 `simulate_telemetry_stream` creates sequence-numbered records lazily from
 `(temperature_c, occupancy, capacity)` triples. The concurrent runner returns
 states sorted by zone ID, while each zone's evaluations remain in source
@@ -74,9 +86,14 @@ results.
 - `ZoneState` and `SystemGrid` document their abstraction functions (AF) and
   representation invariants (RI). Their public operations check the
   representation at entry and exit, and return immutable snapshots.
-- `ZoneAgentWorker` owns one zone's processing; workers share no mutable
-  aggregation state. The caller collects their completed immutable states in
-  sorted order.
+- `TelemetryRepository` protects shared zone histories with an `RLock` and
+  performs each sequence check and immutable-state replacement atomically.
+- `ZoneTelemetryEngine` compiles the DSL once, evaluates its typed rules for
+  each arriving record, and publishes the result to that repository.
+- `run_zone_simulation` runs independent zones concurrently through the same
+  engine/repository; results are returned in sorted zone order.
+- The MCP memory server also guards its shared session dictionary. Reads,
+  writes, deletes, key listings, and summaries are synchronized.
 - Regression tests are in `tests/test_zone_simulation.py` and
   `tests/test_policy_ast.py`. They cover value boundaries, invalid input,
   representation exposure, rule scope, source failures, and use a barrier to

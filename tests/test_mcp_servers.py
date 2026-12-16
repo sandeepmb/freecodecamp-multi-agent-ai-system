@@ -20,6 +20,8 @@ Run: python -m pytest tests/test_mcp_servers.py -v
 import json
 import os
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from pathlib import Path
 
 import pytest
@@ -291,6 +293,25 @@ class TestMemoryServer:
             memory_set(f"session-{i}", "data", f"value-{i}")
         for i in range(5):
             assert memory_get(f"session-{i}", "data") == f"value-{i}"
+
+    def test_concurrent_memory_writes_are_visible_without_lost_keys(self):
+        barrier = Barrier(8)
+
+        def write_value(index):
+            barrier.wait(timeout=3)
+            key = f"key-{index}"
+            value = f"value-{index}"
+            memory_set("shared-session", key, value)
+            return memory_get("shared-session", key)
+
+        with ThreadPoolExecutor(max_workers=8) as executor:
+            assert list(executor.map(write_value, range(8))) == [
+                f"value-{index}" for index in range(8)
+            ]
+
+        assert set(memory_list_keys("shared-session")) == {
+            f"key-{index}" for index in range(8)
+        }
 
 
 class TestGetSessionSummary:
