@@ -50,7 +50,9 @@ Assignment 2 adds an ANTLR grammar and Python evaluator for 13 editable roadmap 
 | Evaluation | DeepEval | LLM-as-judge quality metrics |
 | Rules | ANTLR and Python | Checks new roadmaps before learner approval |
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the base architecture deep-dive.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the base architecture
+deep-dive and [docs/FORMAL_MODELS.md](docs/FORMAL_MODELS.md) for presentation-
+ready workflow FSM, policy DFA, and telemetry-processing diagrams.
 
 ---
 
