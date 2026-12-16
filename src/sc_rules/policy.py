@@ -1,6 +1,7 @@
-"""Compile the roadmap little language and evaluate its rules on a new plan."""
+"""Compile the policy language and evaluate roadmap or zone rules."""
 
 import operator
+from collections.abc import Mapping
 from dataclasses import dataclass, field as dataclass_field
 from functools import cache
 from pathlib import Path
@@ -19,7 +20,13 @@ FIELD_TYPES = {
     "plan.topic_count": int, "topic.has_title": bool, "topic.has_description": bool,
     "topic.minutes": int, "topic.status": str, "topic.unique_title": bool,
     "topic.prerequisites_earlier": bool,
+    "zone.temperature_c": int, "zone.occupancy": int, "zone.capacity": int,
+    "zone.over_capacity": bool,
 }
+ZONE_FIELDS = frozenset({
+    "zone.temperature_c", "zone.occupancy", "zone.capacity", "zone.over_capacity",
+})
+ROADMAP_FIELDS = frozenset(FIELD_TYPES) - ZONE_FIELDS
 OPERATORS = {"==": operator.eq, ">=": operator.ge, "<=": operator.le}
 
 
@@ -138,6 +145,69 @@ def compile_policy(source):
     return tree.rules
 
 
+def compile_zone_policy(source):
+    """
+    Compile a policy containing only zone telemetry rules.
+
+    Contract:
+        Preconditions: source is policy-language text.
+        Postconditions: Every returned rule refers to a zone field.
+        Returns: An immutable tuple of zone rules.
+        Raises: ValueError for syntax, type, or non-zone field errors.
+    """
+    rules = compile_policy(source)
+    invalid_fields = sorted({rule.field for rule in rules if rule.field not in ZONE_FIELDS})
+    if invalid_fields:
+        raise ValueError(f"zone policy contains non-zone fields: {', '.join(invalid_fields)}")
+    _validate_zone_rule_values(rules)
+    return rules
+
+
+def _validate_zone_rule_values(rules):
+    for rule in rules:
+        if not isinstance(rule, Rule) or rule.field not in ZONE_FIELDS:
+            raise ValueError("rules must contain only compiled zone rules")
+        expected_type = FIELD_TYPES[rule.field]
+        if type(rule.value) is not expected_type:
+            raise ValueError(f"invalid value type for {rule.field}")
+        if rule.op not in OPERATORS:
+            raise ValueError(f"unsupported operator: {rule.op!r}")
+        if expected_type is not int and rule.op != "==":
+            raise ValueError(f"{rule.field} supports only equality")
+
+
+def evaluate_zone_rules(facts, rules):
+    """
+    Evaluate compiled zone rules against one telemetry record's facts.
+
+    Contract:
+        Preconditions: facts maps zone fields to values of their declared types;
+            rules contains only rules returned by compile_zone_policy.
+        Postconditions: facts and rules are unchanged.
+        Returns: Failed rule descriptions, in policy order; empty if all pass.
+        Raises: TypeError or ValueError if facts or rules are invalid.
+    """
+    if not isinstance(facts, Mapping):
+        raise TypeError("facts must be a mapping")
+    if not isinstance(rules, tuple):
+        raise TypeError("rules must be an immutable tuple")
+
+    _validate_zone_rule_values(rules)
+    violations = []
+    for rule in rules:
+        expected_type = FIELD_TYPES[rule.field]
+        if rule.field not in facts:
+            raise ValueError(f"missing zone fact: {rule.field}")
+        if type(facts[rule.field]) is not expected_type or type(rule.value) is not expected_type:
+            raise TypeError(
+                f"zone fact and rule value for {rule.field} must be {expected_type.__name__}"
+            )
+        if not OPERATORS[rule.op](facts[rule.field], rule.value):
+            value = str(rule.value).lower() if isinstance(rule.value, bool) else repr(rule.value)
+            violations.append(f"requires {rule.field} {rule.op} {value}")
+    return tuple(violations)
+
+
 @cache
 def default_policy():
     """
@@ -149,7 +219,24 @@ def default_policy():
         Returns: A tuple of Rules.
         Raises: OSError or ValueError.
     """
-    return compile_policy(Path(__file__).with_name("roadmap.rules").read_text(encoding="utf-8"))
+    return compile_roadmap_policy(Path(__file__).with_name("roadmap.rules").read_text(encoding="utf-8"))
+
+
+def compile_roadmap_policy(source):
+    """
+    Compile a policy containing only roadmap validation rules.
+
+    Contract:
+        Preconditions: source is policy-language text.
+        Postconditions: Every returned rule refers to a roadmap field.
+        Returns: An immutable tuple of roadmap rules.
+        Raises: ValueError for syntax, type, or non-roadmap field errors.
+    """
+    rules = compile_policy(source)
+    invalid_fields = sorted({rule.field for rule in rules if rule.field not in ROADMAP_FIELDS})
+    if invalid_fields:
+        raise ValueError(f"roadmap policy contains non-roadmap fields: {', '.join(invalid_fields)}")
+    return rules
 
 
 def _check(rules, facts, location):
@@ -167,6 +254,8 @@ def validate_roadmap(plan, rules):
         Postconditions: plan is unchanged.
         Raises: ValueError at the first violated rule.
     """
+    if any(rule.field not in ROADMAP_FIELDS for rule in rules):
+        raise ValueError("roadmap validation received non-roadmap rules")
     _check(rules, {
         "plan.has_goal": isinstance(plan.goal, str) and bool(plan.goal.strip()),
         "plan.weeks": plan.total_weeks, "plan.weekly_hours": plan.weekly_hours,

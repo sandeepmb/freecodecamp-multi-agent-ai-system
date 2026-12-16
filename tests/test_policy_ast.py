@@ -7,7 +7,14 @@ type error.  Position of the bad line: first | middle | last.
 
 import pytest
 
-from sc_rules.policy import compile_policy, parse_policy
+from sc_rules.policy import (
+    compile_policy,
+    compile_roadmap_policy,
+    compile_zone_policy,
+    parse_policy,
+    validate_roadmap,
+)
+from graph.state import StudyRoadmap, Topic
 
 A = "require plan.weeks >= 1;"
 B = "require plan.weeks <= 12;"
@@ -50,3 +57,19 @@ def test_recovers_and_keeps_good_rules(bad, position):
 def test_empty_source_is_reported_not_raised():
     tree = parse_policy("")
     assert tree.rules == () and tree.errors
+
+
+def test_zone_and_roadmap_compilers_reject_other_domain_fields():
+    assert compile_zone_policy("require zone.temperature_c <= 40;")[0].field == "zone.temperature_c"
+    assert compile_roadmap_policy(A)[0].field == "plan.weeks"
+    with pytest.raises(ValueError, match="non-zone"):
+        compile_zone_policy(A)
+    with pytest.raises(ValueError, match="non-roadmap"):
+        compile_roadmap_policy("require zone.temperature_c <= 40;")
+
+
+def test_roadmap_evaluator_rejects_zone_rules():
+    plan = StudyRoadmap("learn", 1, [Topic("Basics", "Learn basics", 30)])
+    rules = compile_policy("require zone.temperature_c <= 40;")
+    with pytest.raises(ValueError, match="non-roadmap"):
+        validate_roadmap(plan, rules)

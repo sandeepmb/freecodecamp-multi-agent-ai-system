@@ -35,6 +35,7 @@ checked at run time.
 | `test_immutability.py` | reassign, mutate input, mutate output; score below, inside, above, NaN |
 | `test_quiz_history.py` | history of 0, 1, many; objects and dicts; repeated and blank concepts |
 | `test_policy_ast.py` | each kind of bad line in first, middle and last position |
+| `test_zone_simulation.py` | telemetry boundaries, invalid streams, rule failures, overlap, ADT exposure |
 
 ## Test-first record
 The immutability, quiz history, AST and contract tests were written and seen to

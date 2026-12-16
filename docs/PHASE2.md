@@ -40,3 +40,7 @@ corruption tests use that on purpose to show `_check_rep` catches it.
 - `compile_policy`, used by the application, is strict: any error rejects the
   whole policy, so a typo cannot silently drop a rule.
 - The planner reports that error in its state instead of crashing.
+
+Phase 3 extends the same grammar with typed `zone.*` fields. Use
+`compile_zone_policy` for zone rules and `compile_roadmap_policy` for roadmap
+rules; each rejects fields belonging to the other domain.

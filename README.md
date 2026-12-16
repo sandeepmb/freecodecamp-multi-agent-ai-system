@@ -118,6 +118,7 @@ rulemesh/
 │   │   └── study_buddy.py      # CrewAI agent served via A2A
 │   ├── observability/
 │   │   └── langfuse_setup.py   # Langfuse callback handler
+│   ├── sc_core/                # Immutable ADTs and concurrent zone simulation
 │   └── sc_rules/               # ANTLR grammar, generated parser, evaluator and rules
 ├── tests/                      # Unit and eval tests
 ├── study_materials/
@@ -168,6 +169,8 @@ make run        # runs the main application
 ## SC rules
 
 [RoadmapPolicy.g4](src/sc_rules/RoadmapPolicy.g4) defines statements of the form `require field operator value;`. The generated lexer and parser read the statements, and the visitor in [policy.py](src/sc_rules/policy.py) converts them to typed, immutable rules. The evaluator applies plan rules once and topic rules to each topic in order. Restart the app after editing [roadmap.rules](src/sc_rules/roadmap.rules) because the compiled policy is cached for the process.
+
+For the separate concurrent zone simulation and its `zone.*` policy fields, see [Phase 3](docs/PHASE3.md).
 
 | Rules | What they require |
 |---|---|

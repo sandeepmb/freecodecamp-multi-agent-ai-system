@@ -49,6 +49,73 @@ classDiagram
     QuizHistory ..> QuizResult : built from
 ```
 
+## Concurrent zone simulation
+
+```mermaid
+classDiagram
+    class TelemetryRecord {
+        <<immutable>>
+        +str zone_id
+        +int sequence
+        +int temperature_c
+        +int occupancy
+        +int capacity
+    }
+    class ZoneEvaluation {
+        <<immutable>>
+        +TelemetryRecord record
+        +tuple violations
+    }
+    class ZoneState {
+        <<ADT>>
+        -str _zone_id
+        -tuple _evaluations
+        +evaluations() tuple
+        +with_evaluation(evaluation) ZoneState
+    }
+    class SystemGrid {
+        <<ADT>>
+        -tuple _states
+        +zone_ids() tuple
+        +get_zone_state(zone_id) ZoneState
+        +with_zone_state(state) SystemGrid
+    }
+    class ZoneAgentWorker {
+        -str _zone_id
+        -tuple _rules
+        +run(stream) ZoneState
+    }
+    class Rule {
+        <<immutable>>
+        +str field
+        +str op
+        +value
+        +int line
+    }
+    ZoneState "1" *-- "0..*" ZoneEvaluation
+    ZoneEvaluation *-- TelemetryRecord
+    SystemGrid "1" *-- "0..*" ZoneState
+    ZoneAgentWorker ..> Rule : evaluates
+    ZoneAgentWorker ..> ZoneState : produces
+```
+
+```mermaid
+sequenceDiagram
+    participant Caller
+    participant Pool as ThreadPoolExecutor
+    participant North as ZoneAgentWorker(north)
+    participant South as ZoneAgentWorker(south)
+    Caller->>Pool: submit one stream per zone
+    par zone streams consumed concurrently
+        Pool->>North: run(north_stream)
+        North-->>Pool: immutable ZoneState
+    and
+        Pool->>South: run(south_stream)
+        South-->>Pool: immutable ZoneState
+    end
+    Pool-->>Caller: states sorted by zone ID
+```
+
 ## Policy language
 
 ```mermaid
