@@ -1,5 +1,6 @@
 """Partition and concurrency tests for the simulated zone subsystem."""
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import FrozenInstanceError
 from threading import Barrier
 from types import MappingProxyType
@@ -12,6 +13,7 @@ from sc_core.zone_simulation import (
     ZoneAgentWorker,
     ZoneEvaluation,
     ZoneState,
+    ZoneTelemetryEngine,
     run_zone_simulation,
     simulate_telemetry_stream,
 )
@@ -60,6 +62,49 @@ def test_simulation_runs_zone_streams_concurrently_and_orders_results():
     assert grid.zone_ids() == ("east", "west")
     assert all(grid.get_zone_state(zone).evaluations()[0].violations == ()
                for zone in grid.zone_ids())
+
+
+def test_live_engine_executes_policy_and_rejects_duplicate_sequences():
+    engine = ZoneTelemetryEngine(SAFE_POLICY)
+    safe = engine.process(TelemetryRecord("north", 0, 20, 1, 4))
+    unsafe = engine.process(TelemetryRecord("north", 1, 41, 12, 4))
+
+    assert safe.violations == ()
+    assert unsafe.violations == (
+        "requires zone.temperature_c <= 40",
+        "requires zone.occupancy <= 10",
+        "requires zone.over_capacity == false",
+    )
+    with pytest.raises(ValueError, match="strictly increasing"):
+        engine.process(TelemetryRecord("north", 1, 20, 1, 4))
+    assert len(engine.snapshot().get_zone_state("north").evaluations()) == 2
+
+
+def test_live_engine_publishes_concurrent_zone_streams_without_lost_updates():
+    engine = ZoneTelemetryEngine(SAFE_POLICY)
+    barrier = Barrier(3)
+
+    def consume_zone(zone_id):
+        barrier.wait(timeout=3)
+        records = (
+            TelemetryRecord(zone_id, sequence, 20, 1, 4)
+            for sequence in range(20)
+        )
+        return engine.consume(zone_id, records)
+
+    with ThreadPoolExecutor(max_workers=3) as executor:
+        futures = [
+            executor.submit(consume_zone, zone_id)
+            for zone_id in ("west", "east", "north")
+        ]
+        assert all(len(future.result()) == 20 for future in futures)
+
+    snapshot = engine.snapshot()
+    assert snapshot.zone_ids() == ("east", "north", "west")
+    assert all(
+        len(snapshot.get_zone_state(zone_id).evaluations()) == 20
+        for zone_id in snapshot.zone_ids()
+    )
 
 
 def test_worker_rejects_mismatched_zone_and_nonincreasing_sequence():

@@ -98,6 +98,17 @@ input is collected.
 
 ---
 
+## Shared in-process memory
+
+The MCP memory server is a process-wide dictionary shared by tool calls.
+An `RLock` protects each read, write, delete, key listing, and summary
+snapshot, so concurrent requests cannot observe partially updated session
+data or race while iterating it. The lock only coordinates threads in this
+process; deployments with multiple server processes still need a shared
+backend such as Redis or PostgreSQL.
+
+---
+
 ## Why MCP
 
 Before MCP, every agent-tool integration was a custom adapter. MCP

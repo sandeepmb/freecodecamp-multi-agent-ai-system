@@ -3,6 +3,7 @@
 from collections.abc import Iterable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from threading import RLock
 
 from sc_rules.policy import (
     FIELD_TYPES,
@@ -340,16 +341,103 @@ class ZoneAgentWorker:
                 )
             if record.sequence <= previous_sequence:
                 raise ValueError("event sequence numbers must be strictly increasing")
-            facts = {
-                "zone.temperature_c": record.temperature_c,
-                "zone.occupancy": record.occupancy,
-                "zone.capacity": record.capacity,
-                "zone.over_capacity": record.occupancy > record.capacity,
-            }
-            violations = evaluate_zone_rules(facts, self._rules)
-            evaluations.append(ZoneEvaluation(record, violations))
+            evaluations.append(_evaluate_record(record, self._rules))
             previous_sequence = record.sequence
         return ZoneState(self._zone_id, evaluations)
+
+
+def _evaluate_record(record: TelemetryRecord, rules: tuple[Rule, ...]) -> ZoneEvaluation:
+    facts = {
+        "zone.temperature_c": record.temperature_c,
+        "zone.occupancy": record.occupancy,
+        "zone.capacity": record.capacity,
+        "zone.over_capacity": record.occupancy > record.capacity,
+    }
+    return ZoneEvaluation(record, evaluate_zone_rules(facts, rules))
+
+
+class TelemetryRepository:
+    """Thread-safe repository of immutable per-zone telemetry histories."""
+
+    def __init__(self):
+        self._states: dict[str, ZoneState] = {}
+        self._lock = RLock()
+
+    def append(self, evaluation: ZoneEvaluation) -> ZoneState:
+        """Atomically append an evaluation, enforcing per-zone sequence order."""
+        if not isinstance(evaluation, ZoneEvaluation):
+            raise TypeError("evaluation must be a ZoneEvaluation")
+        zone_id = evaluation.record.zone_id
+        with self._lock:
+            current = self._states.get(zone_id)
+            if current is None:
+                current = ZoneState(zone_id)
+            updated = current.with_evaluation(evaluation)
+            self._states[zone_id] = updated
+            return updated
+
+    def get_zone_state(self, zone_id: str) -> ZoneState:
+        """Return the immutable history for a zone."""
+        if not isinstance(zone_id, str):
+            raise TypeError("zone_id must be text")
+        with self._lock:
+            if zone_id not in self._states:
+                raise ValueError(f"unknown zone: {zone_id!r}")
+            return self._states[zone_id]
+
+    def snapshot(self) -> SystemGrid:
+        """Return a consistent, deterministically ordered snapshot."""
+        with self._lock:
+            return SystemGrid(
+                self._states[zone_id] for zone_id in sorted(self._states)
+            )
+
+
+class ZoneTelemetryEngine:
+    """Evaluate the policy AST as telemetry records arrive, then store results."""
+
+    def __init__(
+        self,
+        policy_source: str,
+        repository: TelemetryRepository | None = None,
+    ):
+        self._rules = compile_zone_policy(policy_source)
+        if repository is not None and not isinstance(repository, TelemetryRepository):
+            raise TypeError("repository must be a TelemetryRepository")
+        self._repository = repository if repository is not None else TelemetryRepository()
+
+    def process(self, record: TelemetryRecord) -> ZoneEvaluation:
+        """Evaluate one live record and atomically publish its result."""
+        if not isinstance(record, TelemetryRecord):
+            raise TypeError("record must be a TelemetryRecord")
+        evaluation = _evaluate_record(record, self._rules)
+        self._repository.append(evaluation)
+        return evaluation
+
+    def consume(
+        self,
+        zone_id: str,
+        stream: Iterable[TelemetryRecord],
+    ) -> tuple[ZoneEvaluation, ...]:
+        """Consume one zone stream in order; source and validation errors propagate."""
+        if not isinstance(zone_id, str):
+            raise TypeError("zone_id must be text")
+        if not zone_id.strip():
+            raise ValueError("zone_id must be nonblank")
+        evaluations = []
+        for record in stream:
+            if not isinstance(record, TelemetryRecord):
+                raise TypeError("stream must yield TelemetryRecord values")
+            if record.zone_id != zone_id:
+                raise ValueError(
+                    f"record belongs to zone {record.zone_id!r}, not {zone_id!r}"
+                )
+            evaluations.append(self.process(record))
+        return tuple(evaluations)
+
+    def snapshot(self) -> SystemGrid:
+        """Return a consistent snapshot of all processed zones."""
+        return self._repository.snapshot()
 
 
 def simulate_telemetry_stream(
@@ -404,7 +492,7 @@ def run_zone_simulation(
     if max_workers is not None and (type(max_workers) is not int or max_workers < 1):
         raise ValueError("max_workers must be a positive integer or None")
 
-    rules = compile_zone_policy(policy_source)
+    engine = ZoneTelemetryEngine(policy_source)
     entries = tuple(streams.items())
     for zone_id, stream in entries:
         if not isinstance(zone_id, str):
@@ -419,9 +507,10 @@ def run_zone_simulation(
 
     ordered_entries = sorted(entries, key=lambda entry: entry[0])
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
-        futures = {
-            zone_id: executor.submit(ZoneAgentWorker(zone_id, rules).run, stream)
+        futures = tuple(
+            executor.submit(engine.consume, zone_id, stream)
             for zone_id, stream in ordered_entries
-        }
-        states = tuple(futures[zone_id].result() for zone_id, _ in ordered_entries)
-    return SystemGrid(states)
+        )
+        for future in futures:
+            future.result()
+    return engine.snapshot()
