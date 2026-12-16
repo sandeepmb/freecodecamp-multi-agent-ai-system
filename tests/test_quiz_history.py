@@ -39,6 +39,38 @@ def test_add_returns_new_history():
     assert (len(old), len(new)) == (0, 1)
 
 
+def test_from_results_checks_rep_after_construction(monkeypatch):
+    checks = []
+    check_rep = QuizHistory._check_rep
+
+    def tracked_check_rep(self):
+        checks.append(self)
+        return check_rep(self)
+
+    monkeypatch.setattr(QuizHistory, "_check_rep", tracked_check_rep)
+    history = QuizHistory.from_results([])
+
+    assert checks == [history, history]
+
+
+def test_len_checks_rep_after_read(monkeypatch):
+    history = QuizHistory()
+    check_rep = QuizHistory._check_rep
+    calls = 0
+
+    def corrupt_after_first_check(self):
+        nonlocal calls
+        calls += 1
+        result = check_rep(self)
+        if self is history and calls == 1:
+            self._entries = [("A", 2.0, ())]
+        return result
+
+    monkeypatch.setattr(QuizHistory, "_check_rep", corrupt_after_first_check)
+    with pytest.raises(AssertionError):
+        len(history)
+
+
 @pytest.mark.parametrize("score", [-0.01, 1.01])
 def test_rejects_out_of_range_dict(score):
     with pytest.raises(ValueError):

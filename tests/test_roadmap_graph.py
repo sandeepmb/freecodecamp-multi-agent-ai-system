@@ -74,6 +74,20 @@ def test_from_dicts_and_objects(sample_roadmap):
     assert from_objects.learning_path(last) == from_dicts.learning_path(last)
 
 
+def test_from_topics_checks_rep_after_construction(monkeypatch):
+    checks = []
+    check_rep = RoadmapGraph._check_rep
+
+    def tracked_check_rep(self):
+        checks.append(self)
+        return check_rep(self)
+
+    monkeypatch.setattr(RoadmapGraph, "_check_rep", tracked_check_rep)
+    graph = RoadmapGraph.from_topics([{"title": "A", "prerequisites": []}])
+
+    assert checks == [graph, graph]
+
+
 def test_check_rep_catches_corruption():
     graph = RoadmapGraph(DIAMOND)
     graph._prereqs = graph._prereqs[:-1]

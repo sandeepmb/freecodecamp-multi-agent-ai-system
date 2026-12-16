@@ -77,7 +77,9 @@ class RoadmapGraph:
                 return topic["title"], topic.get("prerequisites", [])
             return topic.title, topic.prerequisites
 
-        return cls(read(topic) for topic in topics)
+        graph = cls(read(topic) for topic in topics)
+        assert graph._check_rep()
+        return graph
 
     def _check_rep(self):
         assert isinstance(self._titles, tuple) and isinstance(self._prereqs, tuple)

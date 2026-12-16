@@ -38,5 +38,7 @@ checked at run time.
 
 ## Test-first record
 The immutability, quiz history, AST and contract tests were written and seen to
-fail before their code. The older tests, and `RoadmapGraph`, were not written
-that way. Do not claim test-first for them.
+fail before their code. The new ADT invariant-boundary regression tests were
+also written before their fixes. The older tests, and the original
+`RoadmapGraph`, were not written test-first; these later tests do not change
+that history.

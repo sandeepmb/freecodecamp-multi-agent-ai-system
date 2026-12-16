@@ -41,6 +41,7 @@ class QuizHistory:
         history = cls()
         for result in results:
             history = history.add(result)
+        assert history._check_rep()
         return history
 
     def _check_rep(self):
@@ -78,8 +79,19 @@ class QuizHistory:
         return new
 
     def __len__(self):
+        """
+        Return the number of quiz outcomes.
+
+        Contract:
+            Preconditions: None.
+            Postconditions: self is unchanged and its representation is valid.
+            Returns: The number of quiz outcomes.
+            Raises: AssertionError if the representation invariant is violated.
+        """
         assert self._check_rep()
-        return len(self._entries)
+        result = len(self._entries)
+        assert self._check_rep()
+        return result
 
     def average_score(self):
         """

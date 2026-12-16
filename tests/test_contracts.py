@@ -12,7 +12,8 @@ FILES += [ROOT / "main.py", ROOT / "streamlit_app.py"]
 
 def public(node, prefix=""):
     for child in node.body:
-        if getattr(child, "name", "_").startswith("_"):
+        name = getattr(child, "name", "_")
+        if name.startswith("_") and name != "__len__":
             continue
         if isinstance(child, ast.ClassDef):
             yield from public(child, f"{child.name}.")

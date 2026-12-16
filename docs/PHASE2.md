@@ -8,7 +8,9 @@
 | `QuizHistory` | quiz outcomes, oldest first | 0 <= score <= 1; weak concepts distinct and nonblank |
 
 The full AF, RI and safety argument are in each class docstring. `_check_rep()`
-runs through `assert` in public methods. `python -O` turns these checks off.
+runs through `assert` at the start and end of public instance operations.
+Constructors and factories validate the representation after it exists.
+`python -O` turns these checks off.
 
 ## Representation exposure
 Fields are private and hold only immutable values. Inputs are copied and
