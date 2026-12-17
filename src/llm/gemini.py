@@ -2,7 +2,6 @@
 
 import json
 import os
-from contextlib import contextmanager
 
 import httpx
 from google.genai.errors import APIError
@@ -24,27 +23,20 @@ class _GeminiRequestError(RuntimeError):
         self.status_code = status_code
 
 
-@contextmanager
-def _protect_credential(api_key: SecretStr):
-    try:
-        yield
-    except Exception as error:
-        source = error if isinstance(error, APIError) else error.__cause__
-        key = api_key.get_secret_value()
-        message = str(error)
-        # Even an error with a safe message may carry authenticated request headers.
-        if isinstance(source, APIError):
-            status_code = source.code
-            message = f"Gemini HTTP {status_code}: {source.message or source.status or message}"
-        elif isinstance(error, httpx.RequestError) or key in message:
-            status_code = None
-        else:
-            raise
-        message = message.replace(json.dumps(key)[1:-1], "[REDACTED]").replace(key, "[REDACTED]")
+def _sanitized_error(error: Exception, api_key: SecretStr) -> _GeminiRequestError | None:
+    source = error if isinstance(error, APIError) else error.__cause__
+    key = api_key.get_secret_value()
+    message = str(error)
+    # Even an error with a safe message may carry authenticated request headers.
+    if isinstance(source, APIError):
+        status_code = source.code
+        message = f"Gemini HTTP {status_code}: {source.message or source.status or message}"
+    elif isinstance(error, httpx.RequestError) or key in message:
+        status_code = None
     else:
-        return
-    # Raise outside the except block so the raw exception is not attached.
-    raise _GeminiRequestError(message, status_code)
+        return None
+    message = message.replace(json.dumps(key)[1:-1], "[REDACTED]").replace(key, "[REDACTED]")
+    return _GeminiRequestError(message, status_code)
 
 
 def _can_retry(error: BaseException) -> bool:
@@ -72,22 +64,47 @@ class _GeminiChatModel(ChatGoogleGenerativeAI):
 
     def _generate(self, *args, **kwargs):
         for attempt in Retrying(**_RETRY_OPTIONS):
-            with attempt, _protect_credential(self.google_api_key):
-                return super()._generate(*args, **kwargs)
+            with attempt:
+                try:
+                    return super()._generate(*args, **kwargs)
+                except Exception as error:
+                    safe_error = _sanitized_error(error, self.google_api_key)
+                    if safe_error is None:
+                        raise
+                # Raising after the handler drops the authenticated request from the chain.
+                raise safe_error
 
     async def _agenerate(self, *args, **kwargs):
         async for attempt in AsyncRetrying(**_RETRY_OPTIONS):
-            with attempt, _protect_credential(self.google_api_key):
-                return await super()._agenerate(*args, **kwargs)
+            with attempt:
+                try:
+                    return await super()._agenerate(*args, **kwargs)
+                except Exception as error:
+                    safe_error = _sanitized_error(error, self.google_api_key)
+                    if safe_error is None:
+                        raise
+                raise safe_error
 
     def _stream(self, *args, **kwargs):
-        with _protect_credential(self.google_api_key):
+        try:
             yield from super()._stream(*args, **kwargs)
+            return
+        except Exception as error:
+            safe_error = _sanitized_error(error, self.google_api_key)
+            if safe_error is None:
+                raise
+        raise safe_error
 
     async def _astream(self, *args, **kwargs):
-        with _protect_credential(self.google_api_key):
+        try:
             async for chunk in super()._astream(*args, **kwargs):
                 yield chunk
+            return
+        except Exception as error:
+            safe_error = _sanitized_error(error, self.google_api_key)
+            if safe_error is None:
+                raise
+        raise safe_error
 
 
 def _create_gemini_client(
@@ -97,7 +114,7 @@ def _create_gemini_client(
     if os.environ.get("GOOGLE_GENAI_USE_VERTEXAI", "").lower() in {"true", "1"}:
         raise ValueError("Unset GOOGLE_GENAI_USE_VERTEXAI to use the Gemini Developer API.")
 
-    with _protect_credential(config.api_key):
+    try:
         return _GeminiChatModel(
             model=config.model,
             api_key=config.api_key,
@@ -108,6 +125,12 @@ def _create_gemini_client(
             # One SDK attempt prevents raw retry errors from being logged.
             max_retries=1,
             response_mime_type="application/json" if json_mode else None,
-            response_schema={"type": "object"} if json_mode else None,
+            # Gemini can return an empty object for a bare object schema.
+            response_schema={"type": "object", "additionalProperties": True} if json_mode else None,
             client_args={"follow_redirects": False},
         )
+    except Exception as error:
+        safe_error = _sanitized_error(error, config.api_key)
+        if safe_error is None:
+            raise
+    raise safe_error

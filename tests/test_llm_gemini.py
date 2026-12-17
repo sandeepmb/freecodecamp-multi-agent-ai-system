@@ -32,7 +32,7 @@ def test_factory_creates_native_gemini_client(native_settings):
     assert chat.temperature == 0.4
     assert chat.timeout == 30
     assert chat.response_mime_type == "application/json"
-    assert chat.response_schema == {"type": "object"}
+    assert chat.response_schema == {"type": "object", "additionalProperties": True}
     assert API_KEY not in repr(chat)
 
 
