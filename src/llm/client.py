@@ -95,6 +95,7 @@ def create_chat_client(
         temperature=temperature,
         timeout=30.0,
         max_retries=2,
+        metadata={"llm_provider": config.provider, "llm_model": config.model},
         use_responses_api=False,
         model_kwargs={"response_format": {"type": "json_object"}} if json_mode else {},
         http_client=_ChatHTTPClient(),

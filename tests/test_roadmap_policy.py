@@ -76,10 +76,13 @@ def test_planner_graph_stops_or_requests_approval(
     data["topics"][1]["estimated_minutes"] = minutes
     data["topics"][1]["prerequisites"] = prerequisites
     graph = build_graph(str(tmp_path / "test.db"))
-    with patch("agents.curriculum_planner.build_planner_llm") as model:
-        model.return_value.invoke.return_value = AIMessage(content=json.dumps(data))
+    with patch("agents.curriculum_planner.create_chat_client") as model:
+        model.return_value.invoke.return_value = AIMessage(
+            content=[{"type": "text", "text": json.dumps(data)}]
+        )
         result = graph.invoke(initial_state(data["goal"], "test"),
                               config={"configurable": {"thread_id": "test"}})
+        model.assert_called_once_with(json_mode=True, temperature=0.1)
     if expected_error:
         assert expected_error in result["error"]
         assert not result.get("__interrupt__")

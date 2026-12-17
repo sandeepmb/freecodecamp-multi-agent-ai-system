@@ -17,25 +17,14 @@ It demonstrates the foundational pattern every agent follows:
 """
 
 import json
-import os
 
+from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_ollama import ChatOllama
 
+from llm.client import create_chat_client, message_text
 from sc_rules.policy import default_policy, validate_roadmap
 
 from graph.state import StudyRoadmap, Topic
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Model configuration
-#
-# Read from .env so you can switch models without touching code.
-# Defaults to qwen2.5:7b which works on 8GB VRAM.
-# ─────────────────────────────────────────────────────────────────────────────
-
-MODEL_NAME = os.getenv("OLLAMA_MODEL", "qwen2.5:7b")
-OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -91,31 +80,17 @@ Rules:
 # and makes it easier to test with different configurations.
 # ─────────────────────────────────────────────────────────────────────────────
 
-def build_planner_llm() -> ChatOllama:
+def build_planner_llm() -> BaseChatModel:
     """
-    Create the Ollama LLM client for the Curriculum Planner.
-
-    temperature=0.1, very low temperature for structured output.
-    Higher temperature introduces randomness that makes JSON parsing
-    less reliable. For creative tasks (like explanations) we use 0.3.
-    For structured output, stay at 0.1 or lower.
-
-    format="json", enables Ollama's JSON mode. The model will never
-    produce output that isn't valid JSON. This is a hard constraint
-    at the inference level, not just a prompt instruction.
+    Create the configured chat client for structured roadmap generation.
 
     Contract:
-        Preconditions: None.
+        Preconditions: Hosted LLM settings are valid.
         Postconditions: No request is sent.
         Returns: A new client in JSON mode.
-        Raises: Errors from building the Ollama client propagate.
+        Raises: Configuration and client construction errors propagate.
     """
-    return ChatOllama(
-        model=MODEL_NAME,
-        base_url=OLLAMA_BASE_URL,
-        temperature=0.1,
-        format="json",
-    )
+    return create_chat_client(json_mode=True, temperature=0.1)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -225,7 +200,7 @@ def curriculum_planner_node(state: dict) -> dict:
     Flow:
         1. Extract goal from state
         2. Build LLM messages (system prompt + human message)
-        3. Call Ollama
+        3. Call the configured model
         4. Parse JSON response into StudyRoadmap
         5. Return partial state update
 
@@ -242,8 +217,6 @@ def curriculum_planner_node(state: dict) -> dict:
 
     print(f"\n[Curriculum Planner] Building roadmap for: '{goal}'")
 
-    llm = build_planner_llm()
-
     # Build the message list.
     # SystemMessage = the agent's instructions (constant)
     # HumanMessage  = the specific request (changes per call)
@@ -252,10 +225,10 @@ def curriculum_planner_node(state: dict) -> dict:
         HumanMessage(content=f"Create a study roadmap for this learning goal: {goal}"),
     ]
 
-    # Call the LLM. This is a synchronous blocking call.
-    # Under the hood, LangChain sends an HTTP POST to localhost:11434.
-    print(f"[Curriculum Planner] Calling {MODEL_NAME}...")
     try:
+        llm = build_planner_llm()
+        metadata = getattr(llm, "metadata", None) or {}
+        print(f"[Curriculum Planner] Calling {metadata.get('llm_model', 'configured model')}...")
         response = llm.invoke(messages)
     except Exception as e:
         print(f"[Curriculum Planner] LLM call failed: {e}")
@@ -264,10 +237,8 @@ def curriculum_planner_node(state: dict) -> dict:
             "messages": messages,
         }
 
-    # response is an AIMessage object
-    # response.content is the string the model returned
     try:
-        roadmap = parse_roadmap_json(response.content)
+        roadmap = parse_roadmap_json(message_text(response))
     except ValueError as e:
         print(f"[Curriculum Planner] Parse error: {e}")
         # Return error state, the graph can route to an error handler

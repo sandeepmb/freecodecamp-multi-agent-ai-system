@@ -124,6 +124,7 @@ def _create_gemini_client(
             timeout=30.0,
             # One SDK attempt prevents raw retry errors from being logged.
             max_retries=1,
+            metadata={"llm_provider": config.provider, "llm_model": config.model},
             response_mime_type="application/json" if json_mode else None,
             # Gemini can return an empty object for a bare object schema.
             response_schema={"type": "object", "additionalProperties": True} if json_mode else None,
