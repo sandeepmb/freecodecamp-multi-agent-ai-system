@@ -105,7 +105,7 @@ def test_approved_plan_reaches_quiz_and_coach(tmp_path):
     with (
         patch("agents.explainer.create_chat_client") as explainer,
         patch("agents.quiz_generator.create_chat_client") as quiz,
-        patch("agents.progress_coach.ChatOllama") as coach,
+        patch("agents.progress_coach.create_chat_client") as coach,
         patch("builtins.input", return_value="A reusable block of code"),
     ):
         explainer.return_value.bind_tools.return_value.invoke.return_value = AIMessage(
@@ -115,11 +115,14 @@ def test_approved_plan_reaches_quiz_and_coach(tmp_path):
                 {"question": "What is a function?", "expected_answer": "Reusable code"}]})),
             AIMessage(content=json.dumps({"score": 1, "correct": True, "feedback": "Correct"})),
         ]
-        coach.return_value.invoke.return_value = AIMessage(content=json.dumps(
-            {"summary": "You understand functions.", "encouragement": "Keep practising."}))
+        coach.return_value.invoke.return_value = AIMessage(content=[{
+            "type": "text",
+            "text": json.dumps({"summary": "You understand functions.", "encouragement": "Keep practising."}),
+        }])
         result = graph.invoke(Command(resume="yes"), config=config)
     assert result["error"] is None
     assert result["current_topic_index"] == 1
     assert len(result["quiz_results"]) == 1
     assert quiz.return_value.invoke.call_count == 2
     coach.return_value.invoke.assert_called_once()
+    coach.assert_called_once_with(json_mode=True, temperature=0.4)

@@ -15,16 +15,14 @@ import os
 from datetime import datetime, timezone
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
-from langchain_ollama import ChatOllama
 
 from graph.state import QuizResult, StudyRoadmap, get_latest_quiz_result, StudyRoadmap
+from llm.client import create_chat_client, message_text
 from mcp_servers.memory_server import memory_set
 from sc_core.quiz_history import QuizHistory
 from sc_core.roadmap_graph import RoadmapGraph
 
 
-MODEL_NAME = os.getenv("OLLAMA_MODEL", "qwen2.5:7b")
-OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
 PASS_THRESHOLD = 0.5
 
 # A2A service URL, read from env so it's configurable
@@ -57,14 +55,9 @@ def get_coaching_message(topic: str, score: float, weak_areas: list[str]) -> dic
         Preconditions: topic is a str; 0 <= score <= 1; weak_areas is a sequence of str.
         Postconditions: One model call is attempted.
         Returns: A dict from the model, or a fixed fallback.
-        Raises: Errors from building the Ollama client propagate.
+        Raises: Errors from building the configured client propagate.
     """
-    llm = ChatOllama(
-        model=MODEL_NAME,
-        base_url=OLLAMA_BASE_URL,
-        temperature=0.4,
-        format="json",
-    )
+    llm = create_chat_client(json_mode=True, temperature=0.4)
 
     context = {
         "topic":         topic,
@@ -85,7 +78,7 @@ def get_coaching_message(topic: str, score: float, weak_areas: list[str]) -> dic
         }
 
     try:
-        return json.loads(response.content)
+        return json.loads(message_text(response))
     except json.JSONDecodeError:
         return {
             "summary":      f"You scored {score:.0%} on {topic}.",
@@ -298,10 +291,10 @@ def progress_coach_node(state: dict) -> dict:
         # Extract the most recent explanation from messages
         explanation = ""
         for msg in reversed(state.get("messages", [])):
-            if (isinstance(msg, AIMessage) and msg.content
-                    and not getattr(msg, "tool_calls", None)):
-                explanation = msg.content
-                break
+            if isinstance(msg, AIMessage) and not msg.tool_calls:
+                explanation = message_text(msg).strip()
+                if explanation:
+                    break
 
         assistance = try_study_buddy_assistance(
             topic=latest.topic,
