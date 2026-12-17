@@ -28,7 +28,6 @@ Integration note:
 """
 
 import json
-import os
 
 from langchain_core.messages import (
     AIMessage,
@@ -37,23 +36,15 @@ from langchain_core.messages import (
     ToolMessage,
 )
 from langchain_core.tools import tool
-from langchain_ollama import ChatOllama
 
 from graph.state import get_current_topic
+from llm.client import create_chat_client, message_text
 from mcp_servers.filesystem_server import (
     list_study_files,
     read_study_file,
     search_notes,
 )
 from mcp_servers.memory_server import memory_get, memory_set
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Model configuration
-# ─────────────────────────────────────────────────────────────────────────────
-
-MODEL_NAME = os.getenv("OLLAMA_MODEL", "qwen2.5:7b")
-OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -270,7 +261,7 @@ def explainer_node(state: dict) -> dict:
         1. LLM produces response (possibly with tool calls)
         2. If tool calls present: execute each, append ToolMessages
         3. Call LLM again with updated message list
-        4. Repeat until LLM produces response with no tool calls
+        4. Repeat until LLM produces visible text with no tool calls
         5. That final response is the explanation
 
     Contract:
@@ -294,11 +285,7 @@ def explainer_node(state: dict) -> dict:
     # bind_tools() tells the LLM what tools are available.
     # The LLM receives the tool schemas (names, descriptions, arg types)
     # as part of the context and can request any of them.
-    llm = ChatOllama(
-        model=MODEL_NAME,
-        base_url=OLLAMA_BASE_URL,
-        temperature=0.3,   # Slightly higher than planner, explanations can be creative
-    ).bind_tools(EXPLAINER_TOOLS)
+    llm = create_chat_client(temperature=0.3).bind_tools(EXPLAINER_TOOLS)
 
     # ── Build initial messages ────────────────────────────────────────
     messages = [
@@ -328,11 +315,16 @@ def explainer_node(state: dict) -> dict:
             }
         messages.append(response)
 
-        # No tool calls = LLM is done, this is the final answer
         if not response.tool_calls:
-            final_response = response
-            print(f"[Explainer] Complete after {iteration + 1} LLM call(s)")
-            break
+            if message_text(response).strip():
+                final_response = response
+                print(f"[Explainer] Complete after {iteration + 1} LLM call(s)")
+                break
+            if iteration + 1 < max_iterations:
+                messages.append(HumanMessage(content=(
+                    "Provide the final explanation now, using the study-note results already retrieved."
+                )))
+            continue
 
         # Process each tool call in this response
         print(f"[Explainer] {len(response.tool_calls)} tool call(s) requested:")
@@ -350,6 +342,7 @@ def explainer_node(state: dict) -> dict:
             # Append ToolMessage, the LLM sees this as the tool's response
             messages.append(ToolMessage(
                 content=result,
+                name=tool_name,
                 tool_call_id=tool_call["id"],   # must match the request ID
             ))
 
@@ -366,7 +359,7 @@ def explainer_node(state: dict) -> dict:
             "error": error_msg,
         }
 
-    explanation_length = len(final_response.content)
+    explanation_length = len(message_text(final_response))
     print(f"[Explainer] Explanation: {explanation_length} characters")
 
     return {

@@ -103,7 +103,7 @@ def test_approved_plan_reaches_quiz_and_coach(tmp_path):
         graph.invoke(initial_state(data["goal"], "study"), config=config)
 
     with (
-        patch("agents.explainer.ChatOllama") as explainer,
+        patch("agents.explainer.create_chat_client") as explainer,
         patch("agents.quiz_generator.ChatOllama") as quiz,
         patch("agents.progress_coach.ChatOllama") as coach,
         patch("builtins.input", return_value="A reusable block of code"),

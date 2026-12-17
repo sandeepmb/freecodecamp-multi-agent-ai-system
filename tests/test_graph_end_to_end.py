@@ -23,7 +23,7 @@ def test_session_with_immutable_state(tmp_path, monkeypatch, capsys):
 
     monkeypatch.setattr(curriculum_planner, "build_planner_llm", lambda: Fake())
     monkeypatch.setattr(curriculum_planner, "parse_roadmap_json", lambda _: roadmap)
-    monkeypatch.setattr(explainer, "ChatOllama", lambda **_: Fake())
+    monkeypatch.setattr(explainer, "create_chat_client", lambda **_: Fake())
     monkeypatch.setattr(quiz_generator, "run_quiz",
                         lambda title, _: QuizResult(title, [], next(scores), [f"weak {title}"]))
     monkeypatch.setattr(progress_coach, "get_coaching_message",

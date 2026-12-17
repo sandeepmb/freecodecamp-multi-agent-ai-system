@@ -15,14 +15,67 @@ Run: python -m pytest tests/test_explainer.py -v
 """
 
 import json
+from unittest.mock import patch
+
 import pytest
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from agents.explainer import (
     execute_tool_call,
+    explainer_node,
     TOOL_MAP,
     EXPLAINER_TOOLS,
 )
 from graph.state import StudyRoadmap, Topic, initial_state, get_current_topic
+
+
+def test_explainer_keeps_signed_response_and_matching_tool_results():
+    state = initial_state("Learn closures", "tool-round-trip")
+    state["roadmap"] = StudyRoadmap(state["goal"], 1, [Topic("Closures", "Python closures", 30)])
+    tool_request = AIMessage(
+        content=[],
+        additional_kwargs={"__gemini_function_call_thought_signatures__": {"read": "opaque"}},
+        tool_calls=[
+            {"id": "list", "name": "tool_list_files", "args": {}},
+            {"id": "read", "name": "tool_read_file", "args": {"filename": "closures.md"}},
+        ],
+    )
+    final = AIMessage(content=[{"type": "text", "text": "Closures capture variables."}])
+    with patch("agents.explainer.create_chat_client") as factory:
+        bound = factory.return_value.bind_tools.return_value
+
+        def respond(messages):
+            if len(messages) == 2:
+                return tool_request
+            assert messages[2] is tool_request
+            assert all(isinstance(msg, ToolMessage) for msg in messages[3:])
+            assert [msg.tool_call_id for msg in messages[3:]] == ["list", "read"]
+            assert "closure" in messages[-1].content.lower()
+            return final
+
+        bound.invoke.side_effect = respond
+        result = explainer_node(state)
+
+    factory.assert_called_once_with(temperature=0.3)
+    factory.return_value.bind_tools.assert_called_once_with(EXPLAINER_TOOLS)
+    assert result["error"] is None
+    assert result["messages"][-1] is final
+
+
+def test_explainer_retries_an_empty_terminal_reply_within_call_limit():
+    state = initial_state("Learn closures", "empty-reply")
+    state["roadmap"] = StudyRoadmap(state["goal"], 1, [Topic("Closures", "Captured variables", 30)])
+    empty = AIMessage(content=[{"type": "reasoning", "reasoning": "Internal summary"}])
+    explanation = AIMessage(content=[{"type": "text", "text": "Closures capture variables."}])
+    with patch("agents.explainer.create_chat_client") as factory:
+        invoke = factory.return_value.bind_tools.return_value.invoke
+        invoke.side_effect = [empty, explanation]
+        result = explainer_node(state)
+    assert invoke.call_count == 2
+    assert result["error"] is None
+    assert result["messages"][2] is empty
+    assert isinstance(result["messages"][3], HumanMessage)
+    assert result["messages"][-1] is explanation
 
 
 class TestToolMap:
