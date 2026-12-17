@@ -287,56 +287,128 @@ Do not commit real credentials.
 
 See [.env.example](.env.example) for the complete local configuration template.
 
+### Hosted LLM provider configuration
+
+The shared factory loads these settings when `create_chat_client()` is called.
+Process environment variables take precedence over the repository's `.env`.
+Select a provider by changing these settings. The CLI, Streamlit, and A2A
+agents still use Ollama.
+
+| Variable | Effect |
+|---|---|
+| `LLM_PROVIDER` | `gemini` selects the native Gemini adapter. `openai_compatible` selects the generic Chat Completions adapter and is the default when the variable is absent. |
+| `LLM_MODEL` | Exact model ID for the selected provider. |
+| `LLM_API_KEY` | API key for that provider. Set it locally in `.env` or the process environment. |
+| `LLM_BASE_URL` | Required for `openai_compatible`. Leave it unset or blank for `gemini`, which uses the Gemini Developer API. |
+
+Use one of these configurations and fill in the key for that provider.
+
+**Native Gemini**
+
+```dotenv
+LLM_PROVIDER=gemini
+LLM_API_KEY=
+LLM_MODEL=gemini-3.5-flash-lite
+```
+
+Remove any previous `LLM_BASE_URL` from `.env` and the process environment,
+or set it to an empty value. Native Gemini uses
+`https://generativelanguage.googleapis.com` through the Google SDK. Leave
+`GOOGLE_GENAI_USE_VERTEXAI` unset for this configuration.
+
+**Groq**
+
+```dotenv
+LLM_PROVIDER=openai_compatible
+LLM_BASE_URL=https://api.groq.com/openai/v1
+LLM_API_KEY=
+LLM_MODEL=openai/gpt-oss-20b
+```
+
+**OpenAI**
+
+```dotenv
+LLM_PROVIDER=openai_compatible
+LLM_BASE_URL=https://api.openai.com/v1
+LLM_API_KEY=
+LLM_MODEL=<supported-model>
+```
+
+**OpenRouter**
+
+```dotenv
+LLM_PROVIDER=openai_compatible
+LLM_BASE_URL=https://openrouter.ai/api/v1
+LLM_API_KEY=
+LLM_MODEL=<supported-model>
+```
+
+Replace `<supported-model>` with a provider model ID. Verify text output,
+JSON Object Mode, and the tool-result round trip for your endpoint and model.
+Groq documents one tool call at a time for GPT-OSS 20B. Leave temperature
+unset when the selected model restricts sampling parameters.
+[Groq tool support](https://console.groq.com/docs/tool-use/overview)
+
 ### Hosted LLM client smoke test
 
-The shared client reads `LLM_BASE_URL`, `LLM_MODEL`, and `LLM_API_KEY` when
-`create_chat_client()` is called. Process environment values take precedence
-over the repository's `.env` file. The CLI, Streamlit, and A2A agents still
-use Ollama.
-
-Install the project dependencies and set `LLM_API_KEY` locally in `.env`.
-For Groq, use `LLM_BASE_URL=https://api.groq.com/openai/v1` and
-`LLM_MODEL=openai/gpt-oss-20b` from the example. From the repository root,
-run the following with the project's Python environment active. It makes
-three hosted requests.
+Run this from the repository root with the project dependencies installed
+and one hosted provider configured. It makes four requests and verifies
+the JSON value as well as its syntax.
 
 ```bash
 PYTHONPATH=src python - <<'PY'
 import json
 
+from langchain_core.messages import HumanMessage, ToolMessage
 from langchain_core.tools import tool
-from llm.client import create_chat_client
+from llm.client import create_chat_client, message_text
 
 chat = create_chat_client()
-assert chat.invoke("Explain Python closures in one sentence.").content
+assert message_text(chat.invoke("In one short sentence, what is a closure?")).strip()
 
 json_chat = create_chat_client(json_mode=True)
-reply = json_chat.invoke('Return a JSON object with a string field named "topic".')
-assert isinstance(json.loads(reply.content)["topic"], str)
+json_prompt = (
+    'The study topic is closures. Return exactly one JSON object with one property named '
+    '"topic". Its value must be the lowercase string "closures". Do not include any other '
+    'properties, commentary, or Markdown.'
+)
+assert json.loads(message_text(json_chat.invoke(json_prompt))) == {"topic": "closures"}
+
 
 @tool
 def lookup_topic(topic: str) -> str:
-    """Look up a study topic by name."""
-    return topic
+    """Return the catalog reference for a study topic."""
+    if topic.lower() != "closures":
+        raise ValueError("Unexpected topic")
+    return "RM-7259"
 
-tool_chat = chat.bind_tools([lookup_topic], tool_choice="lookup_topic")
-reply = tool_chat.invoke("Use lookup_topic to look up closures.")
-assert any(call["name"] == "lookup_topic" for call in reply.tool_calls)
-print("Text, JSON object output, and tool calling passed.")
+
+prompt = HumanMessage(
+    "Use lookup_topic to look up closures. Then reply only with the returned catalog reference."
+)
+assistant = chat.bind_tools([lookup_topic], tool_choice="lookup_topic").invoke([prompt])
+assert len(assistant.tool_calls) == 1 and assistant.tool_calls[0]["name"] == "lookup_topic"
+result = lookup_topic.invoke(assistant.tool_calls[0])
+assert isinstance(result, ToolMessage)
+assert result.content == "RM-7259"
+reply = chat.bind_tools([lookup_topic], tool_choice="none").invoke([prompt, assistant, result])
+assert "RM-7259" in message_text(reply)
+print("Text, JSON object output, and the tool round trip passed.")
 PY
 ```
 
-Use a separate request for JSON Object Mode and include an explicit JSON
-instruction in its prompt. Groq documents local tool calling for GPT-OSS 20B
-with one tool call at a time. Leave temperature unset to use the endpoint's
-default when a model limits sampling parameters. [Groq structured outputs](https://console.groq.com/docs/structured-outputs) · [Groq tool support](https://console.groq.com/docs/tool-use/overview)
+Keep the original `AIMessage` in the conversation when returning a tool
+result. It carries Gemini's thought signature. Use `message_text()` when
+you need to read the text from a string response or structured content blocks.
+[Gemini thought signatures](https://ai.google.dev/gemini-api/docs/thought-signatures)
 
-For the future Study Buddy migration, CrewAI 1.13.0 accepts
-`LLM(provider="openai", model=..., base_url=..., api_key=...)` with the same
-settings. Explicit provider selection preserves Groq's full model ID and
-routes requests through CrewAI's native Chat Completions adapter. The pinned
-CrewAI adapter exposes its key in its object representation, so it needs
-credential redaction before hosted credentials are wired into Study Buddy.
+CrewAI 1.13.0 can replay native Gemini tool calls when the original Google SDK
+parts are included as `raw_tool_call_parts` in its assistant history. The
+compatibility probe masked the key in the adapter's representation and
+serialization, and redacted errors before CrewAI logging and events on the
+synchronous path. Study Buddy still needs those protections wired in and
+verified when it migrates. For generic endpoints, explicit CrewAI
+`provider="openai"` preserves model IDs such as `openai/gpt-oss-20b`.
 
 ---
 
