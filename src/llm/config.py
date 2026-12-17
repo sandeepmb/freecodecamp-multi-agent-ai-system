@@ -11,15 +11,17 @@ from pydantic import SecretStr
 
 _ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 _SETTING_NAMES = ("LLM_API_KEY", "LLM_BASE_URL", "LLM_MODEL")
+_DEFAULT_PROVIDER = "openai_compatible"
 
 
 @dataclass(frozen=True)
 class LLMConfig:
-    """Validated settings for an OpenAI-compatible endpoint."""
+    """Validated settings for a hosted LLM provider."""
 
     api_key: SecretStr = field(repr=False)
-    base_url: str
+    base_url: str | None
     model: str
+    provider: str = _DEFAULT_PROVIDER
 
 
 def _validate_base_url(base_url: str) -> None:
@@ -52,8 +54,10 @@ def load_llm_config() -> LLMConfig:
     Read the hosted LLM settings from the environment and project .env file.
 
     Contract:
-        Preconditions: Set LLM_API_KEY, LLM_BASE_URL, and LLM_MODEL in the
-            environment or the project-root .env file.
+        Preconditions: Set LLM_API_KEY and LLM_MODEL in the environment
+            or the project-root .env file. LLM_PROVIDER defaults to
+            openai_compatible. Set LLM_BASE_URL for openai_compatible
+            and leave it unset or blank for gemini.
         Postconditions: Process variables take precedence over file values.
             The process environment is unchanged and no request is sent.
         Returns: An immutable LLMConfig with a masked credential.
@@ -65,11 +69,17 @@ def load_llm_config() -> LLMConfig:
     except (OSError, UnicodeError):
         raise ValueError("Could not read the project .env file.") from None
 
+    file_provider = file_values.get("LLM_PROVIDER", _DEFAULT_PROVIDER)
+    provider = (os.environ.get("LLM_PROVIDER", file_provider) or "").strip()
+    if provider not in (_DEFAULT_PROVIDER, "gemini"):
+        raise ValueError("LLM_PROVIDER must be gemini or openai_compatible.")
+
     values = {
         name: (os.environ.get(name, file_values.get(name)) or "").strip()
         for name in _SETTING_NAMES
     }
-    missing = [name for name, value in values.items() if not value]
+    required = _SETTING_NAMES if provider == _DEFAULT_PROVIDER else ("LLM_API_KEY", "LLM_MODEL")
+    missing = [name for name in required if not values[name]]
     if missing:
         raise ValueError(
             f"Set these hosted LLM settings in .env or the environment: {', '.join(missing)}."
@@ -78,8 +88,16 @@ def load_llm_config() -> LLMConfig:
     api_key, base_url, model = (values[name] for name in _SETTING_NAMES)
     if not api_key.isascii() or not api_key.isprintable() or any(c.isspace() for c in api_key):
         raise ValueError("LLM_API_KEY must be a single printable ASCII token.")
-    _validate_base_url(base_url)
+    if provider == _DEFAULT_PROVIDER:
+        _validate_base_url(base_url)
+    elif base_url:
+        raise ValueError("Leave LLM_BASE_URL unset or blank for gemini. It uses the native endpoint.")
     if not model.isprintable() or any(char.isspace() for char in model):
         raise ValueError("LLM_MODEL must be a single model ID without whitespace.")
 
-    return LLMConfig(api_key=SecretStr(api_key), base_url=base_url, model=model)
+    return LLMConfig(
+        api_key=SecretStr(api_key),
+        base_url=base_url or None,
+        model=model,
+        provider=provider,
+    )

@@ -75,6 +75,8 @@ def create_chat_client(*, json_mode: bool = False, temperature: float | None = N
             initialization errors from LangChain or the HTTP client propagate.
     """
     config = load_llm_config()
+    if config.provider != "openai_compatible":
+        raise ValueError("The shared chat factory currently supports openai_compatible.")
     if temperature is not None and (
         type(temperature) not in (int, float) or not 0 <= temperature <= 2
     ):

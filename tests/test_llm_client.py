@@ -19,7 +19,7 @@ MODEL = "openai/gpt-oss-20b"
 
 @pytest.fixture(autouse=True)
 def isolated_settings(monkeypatch, tmp_path):
-    for name in ("LLM_API_KEY", "LLM_BASE_URL", "LLM_MODEL"):
+    for name in ("LLM_PROVIDER", "LLM_API_KEY", "LLM_BASE_URL", "LLM_MODEL"):
         monkeypatch.delenv(name, raising=False)
     env_file = tmp_path / "project" / ".env"
     env_file.parent.mkdir()
@@ -78,6 +78,7 @@ def test_configuration_merges_dotenv_and_environment(isolated_settings, monkeypa
     assert settings.api_key.get_secret_value() == API_KEY
     assert settings.base_url == BASE_URL
     assert settings.model == MODEL
+    assert settings.provider == "openai_compatible"
     assert API_KEY not in repr(settings)
     assert API_KEY not in str(settings.api_key)
     assert "LLM_API_KEY" not in os.environ
@@ -140,6 +141,44 @@ def test_client_uses_custom_endpoint_and_temperature(hosted_settings, monkeypatc
 def test_configuration_accepts_http_on_loopback(hosted_settings, monkeypatch):
     monkeypatch.setenv("LLM_BASE_URL", "http://[::1]:8080/v1")
     assert config.load_llm_config().base_url == "http://[::1]:8080/v1"
+
+
+def test_environment_selects_native_provider_and_clears_legacy_endpoint(
+    isolated_settings, monkeypatch
+):
+    isolated_settings.write_text(
+        f"LLM_PROVIDER=openai_compatible\nLLM_API_KEY={API_KEY}\n"
+        f"LLM_BASE_URL={BASE_URL}\nLLM_MODEL={MODEL}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("LLM_PROVIDER", "gemini")
+    monkeypatch.setenv("LLM_BASE_URL", "")
+    monkeypatch.setenv("LLM_MODEL", "gemini-3.5-flash-lite")
+
+    settings = config.load_llm_config()
+    assert settings.provider == "gemini"
+    assert settings.base_url is None
+    assert settings.model == "gemini-3.5-flash-lite"
+
+
+def test_native_provider_rejects_generic_base_url(hosted_settings, monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "gemini")
+    with pytest.raises(ValueError, match="Leave LLM_BASE_URL unset or blank"):
+        config.load_llm_config()
+
+
+def test_generic_provider_requires_base_url(hosted_settings, monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "openai_compatible")
+    monkeypatch.delenv("LLM_BASE_URL")
+    with pytest.raises(ValueError, match="LLM_BASE_URL"):
+        config.load_llm_config()
+
+
+def test_invalid_provider_is_not_echoed(hosted_settings, monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", API_KEY)
+    with pytest.raises(ValueError, match="LLM_PROVIDER") as error:
+        config.load_llm_config()
+    assert API_KEY not in str(error.value)
 
 
 @pytest.mark.parametrize("temperature", [-0.1, 2.1, float("nan")])
