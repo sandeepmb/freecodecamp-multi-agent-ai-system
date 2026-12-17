@@ -23,6 +23,17 @@ Everything is observed via the callback system automatically.
 
 import os
 
+from llm.config import load_llm_config
+
+
+def _hosted_model_metadata() -> dict:
+    metadata = {"framework": "langgraph"}
+    try:
+        config = load_llm_config()
+    except ValueError:
+        return metadata
+    return {**metadata, "model": config.model, "provider": config.provider}
+
 
 def _langfuse_configured() -> bool:
     """
@@ -69,11 +80,8 @@ def get_langfuse_handler(session_id: str, user_id: str = "local"):
             user_id=user_id,
             # Tags appear in the Langfuse UI, useful for filtering
             # traces from this tutorial vs other projects
-            tags=["learning-accelerator", "local-inference"],
-            metadata={
-                "model": os.getenv("OLLAMA_MODEL", "qwen2.5:7b"),
-                "framework": "langgraph",
-            },
+            tags=["learning-accelerator", "hosted-inference"],
+            metadata=_hosted_model_metadata(),
         )
         return handler
     except ImportError:

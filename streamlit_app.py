@@ -42,6 +42,7 @@ from langgraph.types import Command
 
 from graph.workflow import build_graph
 from graph.state import initial_state, StudyRoadmap, QuizResult, QuizQuestion
+from llm.client import message_text
 from observability.langfuse_setup import get_langfuse_config, flush_langfuse
 from agents.quiz_generator import generate_questions, grade_answer
 
@@ -138,8 +139,10 @@ def extract_explanation(messages: list) -> str:
     """
     from langchain_core.messages import AIMessage
     for msg in reversed(messages):
-        if isinstance(msg, AIMessage) and msg.content and not getattr(msg, "tool_calls", None):
-            return msg.content
+        if isinstance(msg, AIMessage) and not msg.tool_calls:
+            text = message_text(msg)
+            if text.strip():
+                return text
     return ""
 
 
@@ -155,8 +158,10 @@ def extract_coaching(messages: list) -> str:
     """
     from langchain_core.messages import AIMessage
     for msg in reversed(messages):
-        if isinstance(msg, AIMessage) and msg.content:
-            return msg.content
+        if isinstance(msg, AIMessage):
+            text = message_text(msg)
+            if text.strip():
+                return text
     return ""
 
 

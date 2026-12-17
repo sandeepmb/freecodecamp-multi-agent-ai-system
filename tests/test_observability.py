@@ -143,6 +143,20 @@ class TestGetLangfuseHandler:
 class TestGetLangfuseConfig:
     """Tests for the main config builder function."""
 
+    def test_hosted_model_metadata_contains_no_credentials(self, monkeypatch, tmp_path):
+        from llm import config
+        from observability.langfuse_setup import _hosted_model_metadata
+
+        monkeypatch.setattr(config, "_ENV_FILE", tmp_path / ".env")
+        monkeypatch.setenv("LLM_PROVIDER", "openai_compatible")
+        monkeypatch.setenv("LLM_MODEL", "vendor/test")
+        monkeypatch.setenv("LLM_BASE_URL", "https://gateway.example/v1")
+        monkeypatch.setenv("LLM_API_KEY", "dummy-observability-key")
+
+        assert _hosted_model_metadata() == {
+            "framework": "langgraph", "model": "vendor/test", "provider": "openai_compatible",
+        }
+
     def test_always_includes_thread_id(self):
         """Config must always have thread_id for checkpointing."""
         with patch.dict(os.environ, {

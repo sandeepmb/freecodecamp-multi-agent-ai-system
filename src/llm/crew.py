@@ -42,6 +42,21 @@ async def _redact_async_gemini_response(response: httpx.Response) -> None:
         _raise_safe_gemini_error(response, key)
 
 
+class _GeminiRequestAuth(httpx.Auth):
+    # Response hooks never run when the transport fails before receiving headers.
+    def sync_auth_flow(self, request):
+        try:
+            yield request
+        finally:
+            request.headers.pop("x-goog-api-key", None)
+
+    async def async_auth_flow(self, request):
+        try:
+            yield request
+        finally:
+            request.headers.pop("x-goog-api-key", None)
+
+
 class _ProtectedGemini(GeminiCompletion):
     api_key: str | None = Field(default=None, repr=False, exclude=True)
     client_params: dict = Field(default_factory=dict, repr=False, exclude=True)
@@ -101,8 +116,11 @@ def create_crewai_client() -> BaseLLM:
                 base_url=_NATIVE_ENDPOINT,
                 timeout=30_000,
                 retry_options=HttpRetryOptions(attempts=3),
-                httpx_client=httpx.Client(event_hooks={"response": [_redact_gemini_response]}),
+                httpx_client=httpx.Client(
+                    auth=_GeminiRequestAuth(), event_hooks={"response": [_redact_gemini_response]},
+                ),
                 httpx_async_client=httpx.AsyncClient(
+                    auth=_GeminiRequestAuth(),
                     event_hooks={"response": [_redact_async_gemini_response]}
                 ),
             )

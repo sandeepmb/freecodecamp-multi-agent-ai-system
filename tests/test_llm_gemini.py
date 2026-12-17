@@ -269,3 +269,27 @@ async def test_crewai_error_redaction_precedes_logging(
     assert emitted
     assert all(API_KEY not in value for value in emitted)
     assert any("[REDACTED]" in value for value in emitted)
+
+
+@pytest.mark.parametrize("async_call", [False, True])
+async def test_crewai_gemini_transport_error_drops_authentication_header(
+    protected_crewai_adapter, async_call, caplog, monkeypatch,
+):
+    def fail(_, request):
+        assert request.headers["x-goog-api-key"] == API_KEY
+        raise httpx.ConnectError("endpoint unreachable", request=request)
+
+    async def fail_async(transport, request):
+        return fail(transport, request)
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", fail)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", fail_async)
+
+    with caplog.at_level("DEBUG"), pytest.raises(httpx.ConnectError) as error:
+        if async_call:
+            await protected_crewai_adapter.acall("Hi")
+        else:
+            protected_crewai_adapter.call("Hi")
+
+    assert "x-goog-api-key" not in error.value.request.headers
+    assert API_KEY not in caplog.text

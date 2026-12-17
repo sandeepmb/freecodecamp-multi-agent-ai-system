@@ -3,7 +3,6 @@
 import socket
 import threading
 import time
-from types import SimpleNamespace
 
 import pytest
 import uvicorn
@@ -36,20 +35,21 @@ def serve():
         thread.join(timeout=5)
 
 
-def test_quiz_round_trip(serve, monkeypatch):
+def test_quiz_round_trip(serve, hosted_api):
     question = {"question": "q?", "expected_answer": "a", "difficulty": "easy"}
-    monkeypatch.setattr(quiz_service, "generate_questions", lambda *a: [question])
+    requests = hosted_api([{"questions": [question]}])
     url = serve(quiz_service.create_quiz_server())
     result = a2a_client.delegate_quiz_task("Closures", "x", quiz_service_url=url)
     assert result["status"] == "questions_ready"
     assert result["topic"] == "Closures"
     assert result["questions"] == [question]
+    assert requests[0]["response_format"] == {"type": "json_object"}
 
 
-def test_study_buddy_round_trip(serve, monkeypatch):
-    crew = SimpleNamespace(kickoff=lambda: SimpleNamespace(raw="try an analogy"))
-    monkeypatch.setattr(study_buddy, "build_study_buddy_crew", lambda *a: crew)
+def test_study_buddy_round_trip(serve, hosted_api):
+    requests = hosted_api(["try an analogy"])
     url = serve(study_buddy.create_study_buddy_server())
     result = a2a_client.request_study_assistance("Closures", "x", ["scope"], study_buddy_url=url)
     assert result["status"] == "complete"
     assert result["assistance"] == "try an analogy"
+    assert requests[0]["tools"][0]["function"]["name"] == "topic_analyser"
