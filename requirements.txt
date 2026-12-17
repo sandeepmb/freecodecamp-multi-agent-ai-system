@@ -7,6 +7,7 @@ langgraph==1.1.0
 langgraph-checkpoint-sqlite==3.0.3
 langchain-core==1.9.1
 langchain-ollama==1.0.0
+langchain-openai==1.1.9
 
 # ── MCP protocol ─────────────────────────────────────────────────────────
 mcp==1.26.0

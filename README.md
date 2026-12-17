@@ -287,6 +287,57 @@ Do not commit real credentials.
 
 See [.env.example](.env.example) for the complete local configuration template.
 
+### Hosted LLM client smoke test
+
+The shared client reads `LLM_BASE_URL`, `LLM_MODEL`, and `LLM_API_KEY` when
+`create_chat_client()` is called. Process environment values take precedence
+over the repository's `.env` file. The CLI, Streamlit, and A2A agents still
+use Ollama.
+
+Install the project dependencies and set `LLM_API_KEY` locally in `.env`.
+For Groq, use `LLM_BASE_URL=https://api.groq.com/openai/v1` and
+`LLM_MODEL=openai/gpt-oss-20b` from the example. From the repository root,
+run the following with the project's Python environment active. It makes
+three hosted requests.
+
+```bash
+PYTHONPATH=src python - <<'PY'
+import json
+
+from langchain_core.tools import tool
+from llm.client import create_chat_client
+
+chat = create_chat_client()
+assert chat.invoke("Explain Python closures in one sentence.").content
+
+json_chat = create_chat_client(json_mode=True)
+reply = json_chat.invoke('Return a JSON object with a string field named "topic".')
+assert isinstance(json.loads(reply.content)["topic"], str)
+
+@tool
+def lookup_topic(topic: str) -> str:
+    """Look up a study topic by name."""
+    return topic
+
+tool_chat = chat.bind_tools([lookup_topic], tool_choice="lookup_topic")
+reply = tool_chat.invoke("Use lookup_topic to look up closures.")
+assert any(call["name"] == "lookup_topic" for call in reply.tool_calls)
+print("Text, JSON object output, and tool calling passed.")
+PY
+```
+
+Use a separate request for JSON Object Mode and include an explicit JSON
+instruction in its prompt. Groq documents local tool calling for GPT-OSS 20B
+with one tool call at a time. Leave temperature unset to use the endpoint's
+default when a model limits sampling parameters. [Groq structured outputs](https://console.groq.com/docs/structured-outputs) · [Groq tool support](https://console.groq.com/docs/tool-use/overview)
+
+For the future Study Buddy migration, CrewAI 1.13.0 accepts
+`LLM(provider="openai", model=..., base_url=..., api_key=...)` with the same
+settings. Explicit provider selection preserves Groq's full model ID and
+routes requests through CrewAI's native Chat Completions adapter. The pinned
+CrewAI adapter exposes its key in its object representation, so it needs
+credential redaction before hosted credentials are wired into Study Buddy.
+
 ---
 
 ## Contributing
