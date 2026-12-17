@@ -44,7 +44,7 @@ from graph.workflow import build_graph
 from graph.state import initial_state, StudyRoadmap, QuizResult, QuizQuestion
 from llm.client import message_text
 from observability.langfuse_setup import get_langfuse_config, flush_langfuse
-from agents.quiz_generator import generate_questions, grade_answer
+from agents.quiz_generator import GradingUnavailableError, generate_questions, grade_answer
 
 
 # ── Build a UI-specific graph with interrupt_before=["quiz_generator"] ────────
@@ -386,7 +386,7 @@ def screen_goal_input():
     st.markdown(
         "Enter a learning goal and the system will build a personalised "
         "study plan, explain each topic using your notes, and quiz you "
-        "as you go, all running locally with Ollama."
+        "as you go using your configured hosted model."
     )
 
     with st.form("goal_form"):
@@ -540,8 +540,12 @@ def screen_quizzing():
             user_answer = answer.strip() or "(no answer provided)"
             expected = q.get("expected_answer", "")
 
-            with st.spinner("Grading your answer..."):
-                grade = grade_answer(question_text, expected, user_answer)
+            try:
+                with st.spinner("Grading your answer..."):
+                    grade = grade_answer(question_text, expected, user_answer)
+            except GradingUnavailableError as error:
+                st.error(str(error))
+                return
 
             graded_q = QuizQuestion(
                 question=question_text,

@@ -5,7 +5,7 @@ Shared pytest configuration, fixtures, and markers.
 
 Defines two test markers:
   @pytest.mark.unit , fast, no external deps (default)
-  @pytest.mark.eval , slow, requires Ollama, LLM-as-judge
+  @pytest.mark.eval , opt-in, requires a hosted LLM, LLM-as-judge
 
 Run only unit tests (fast, development):
   pytest tests/ -m "not eval" -v
@@ -13,8 +13,8 @@ Run only unit tests (fast, development):
 Run only eval tests (slow, before releases):
   pytest tests/test_eval.py -m eval -v -s
 
-Run everything:
-  pytest tests/ -v
+Run all tests, including live evaluations:
+  pytest tests/ -m "eval or not eval" -v
 """
 
 import json
@@ -32,7 +32,7 @@ def pytest_configure(config):
     """Register custom markers so pytest doesn't warn about unknown marks."""
     config.addinivalue_line(
         "markers",
-        "eval: marks tests as evaluation tests requiring Ollama (deselect with -m 'not eval')"
+        "eval: marks opt-in evaluation tests using the configured hosted LLM"
     )
     config.addinivalue_line(
         "markers",
@@ -108,6 +108,8 @@ def hosted_api(monkeypatch, tmp_path):
             payload = json.loads(request.content)
             requests.append(payload)
             reply = next(responses)
+            if isinstance(reply, httpx.Response):
+                return reply
             text = json.dumps(reply) if isinstance(reply, dict) else reply
             if native:
                 assert request.url.path.endswith(f"/models/{model}:generateContent")

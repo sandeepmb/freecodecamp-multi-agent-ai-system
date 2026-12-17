@@ -3,8 +3,7 @@ tests/test_curriculum_planner.py
 
 Unit tests for the Curriculum Planner agent.
 
-These tests validate the JSON parsing logic WITHOUT calling Ollama.
-Fast, deterministic, and always runnable even without a GPU.
+These tests validate the JSON parsing logic without making model requests.
 
 Run: python -m pytest tests/test_curriculum_planner.py -v
 """

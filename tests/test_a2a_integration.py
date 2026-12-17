@@ -5,6 +5,7 @@ import threading
 import time
 
 import pytest
+import httpx
 import uvicorn
 
 from a2a_services import a2a_client, quiz_service
@@ -44,6 +45,36 @@ def test_quiz_round_trip(serve, hosted_api):
     assert result["topic"] == "Closures"
     assert result["questions"] == [question]
     assert requests[0]["response_format"] == {"type": "json_object"}
+
+
+def test_quiz_provider_failure_returns_error_without_marks(serve, hosted_api):
+    question = {"question": "q?", "expected_answer": "a", "difficulty": "easy"}
+    hosted_api([
+        {"questions": [question, {**question, "question": "q2?"}]},
+        {"score": 1, "correct": True, "feedback": "Correct."},
+        httpx.Response(401, json={"error": {"message": "Denied"}}),
+    ])
+    url = serve(quiz_service.create_quiz_server())
+    result = a2a_client.delegate_quiz_task("Closures", "x", ["a", "a"], quiz_service_url=url)
+
+    assert result["status"] == "error"
+    assert "unavailable" in result["error"]
+    assert "score" not in result
+    assert "graded_questions" not in result
+
+
+def test_quiz_partial_submission_averages_only_graded_answers(serve, hosted_api):
+    question = {"question": "q?", "expected_answer": "a", "difficulty": "easy"}
+    hosted_api([
+        {"questions": [question, {**question, "question": "q2?"}]},
+        {"score": 1, "correct": True, "feedback": "Correct."},
+    ])
+    url = serve(quiz_service.create_quiz_server())
+    result = a2a_client.delegate_quiz_task("Closures", "x", ["a"], quiz_service_url=url)
+
+    assert result["status"] == "graded"
+    assert result["score"] == 1
+    assert len(result["graded_questions"]) == 1
 
 
 def test_study_buddy_round_trip(serve, hosted_api):

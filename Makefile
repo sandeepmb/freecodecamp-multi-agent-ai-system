@@ -24,15 +24,14 @@ setup:
 	@echo "Setting up virtual environment..."
 	python3 -m venv $(VENV)
 	$(PIP) install --upgrade pip
-	$(PIP) install -r requirements.txt
+	$(PIP) install -r requirements.txt 'sentry-sdk<3'
 	@cp -n .env.example .env 2>/dev/null || true
 	@mkdir -p data
 	@echo ""
 	@echo "Setup complete. Next steps:"
 	@echo "  1. source $(VENV)/bin/activate"
-	@echo "  2. Edit .env, set OLLAMA_MODEL to match your VRAM"
-	@echo "  3. ollama pull qwen2.5:7b  (or qwen2.5-coder:32b for 24GB)"
-	@echo "  4. make run"
+	@echo "  2. Set LLM_API_KEY in .env and select a hosted provider and model (see README)"
+	@echo "  3. make run"
 
 # ── Running ───────────────────────────────────────────────────────────────────
 
@@ -96,11 +95,11 @@ test:
 	$(PYTEST) tests/ -m "not eval" -v
 
 eval:
-	@echo "Running evaluation tests (requires Ollama, ~90 seconds)..."
+	@echo "Running opt-in live evaluations with the configured hosted API..."
 	$(PYTEST) tests/test_eval.py -v -s -m eval
 
 test-all:
-	@echo "Running all tests..."
+	@echo "Running the offline suite (use make eval for live evaluations)..."
 	$(PYTEST) tests/ -v
 
 # ── Maintenance ───────────────────────────────────────────────────────────────
@@ -133,6 +132,6 @@ help:
 	@echo "  make langfuse-stop  Stop Langfuse"
 	@echo ""
 	@echo "  make test         Run fast unit tests (~3 seconds)"
-	@echo "  make eval         Run eval tests (~90 seconds, Ollama required)"
+	@echo "  make eval         Run live evaluation tests (uses hosted API quota)"
 	@echo ""
 	@echo "  make clean        Remove checkpoints and cache files"

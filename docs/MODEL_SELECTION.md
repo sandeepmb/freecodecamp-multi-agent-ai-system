@@ -1,85 +1,31 @@
 # Model Selection Guide
 
-All agents in this system use Ollama for local inference.
-This guide helps you choose the right model for your hardware.
+The agents and opt-in DeepEval evaluations use the same hosted model settings.
+Choose a model that can generate text, return JSON objects, and continue a
+conversation after receiving a tool result.
 
----
+## Select a provider
 
-## Why model choice matters for agents
+- Use `LLM_PROVIDER=gemini` for the native Gemini Developer API. Set
+  `LLM_MODEL` to the Gemini model ID and leave `LLM_BASE_URL` blank.
+- Use `LLM_PROVIDER=openai_compatible` for a Chat Completions endpoint such
+  as Groq, OpenAI, or OpenRouter. Set `LLM_BASE_URL` to the provider's API
+  base URL and `LLM_MODEL` to its full model ID.
 
-Agents call tools by generating structured JSON. A model that
-hallucinates tool names or produces malformed JSON will fail
-silently, the tool call won't execute, the agent will loop,
-and you'll hit the `max_iterations` limit without understanding why.
+Set `LLM_API_KEY` locally for the selected provider. Process environment
+variables override the repository's `.env` file. See the
+[provider examples and smoke test](../README.md#hosted-llm-provider-configuration).
 
-**Minimum viable tier for reliable tool calling: 7B parameters.**
-Sub-7B models work for simple chat but produce too many JSON errors
-for production agentic use.
+## Agent settings
 
----
+The Curriculum Planner and Quiz Generator grader request JSON at temperature
+0.1. Question generation and coaching request JSON at 0.4. The Explainer
+requests tool-capable text at 0.3. Models with fixed sampling use their own
+defaults. The native Gemini adapter retains thought signatures in tool
+histories.
 
-## Recommendations by VRAM
-
-| VRAM | Model | Pull command | Best for |
-|---|---|---|---|
-| 8 GB | `qwen2.5:7b` | `ollama pull qwen2.5:7b` | General purpose, good tool calling |
-| 8 GB | `qwen3:8b` | `ollama pull qwen3:8b` | Better reasoning, same VRAM |
-| 24 GB | `qwen2.5-coder:32b` | `ollama pull qwen2.5-coder:32b` | Best tool calling at this tier |
-| 24 GB | `qwen3:32b` | `ollama pull qwen3:32b` | Best overall at this tier |
-| CPU only | `qwen2.5:7b` (Q4_K_M) | `ollama pull qwen2.5:7b` | Works, 5-10× slower |
-
-**Check your VRAM on Mac:** Apple menu → About This Mac → chip info.
-Apple Silicon unified memory is shared between CPU and GPU.
-16 GB unified ≈ 8 GB available for the model.
-
----
-
-## Agent-specific settings
-
-These settings are used throughout the codebase:
-
-```python
-# Structured output (Curriculum Planner, Quiz Generator grader)
-ChatOllama(temperature=0.1, format="json")
-
-# Tool-calling (Explainer)
-ChatOllama(temperature=0.3)
-
-# Creative/coaching (Progress Coach, Quiz Generator questions)
-ChatOllama(temperature=0.4, format="json")
-```
-
-Low temperature = more consistent JSON. Higher temperature = more
-varied explanations and coaching messages. Never use temperature > 0.5
-for any agent that produces structured output.
-
----
-
-## Switching models
-
-Change `OLLAMA_MODEL` in `.env`. No code changes needed.
-
-```bash
-# .env
-OLLAMA_MODEL=qwen2.5-coder:32b
-```
-
-Then pull the model if you haven't:
-```bash
-ollama pull qwen2.5-coder:32b
-```
-
----
-
-## Eval test scores by model
-
-Thresholds in `tests/test_eval.py` are calibrated for 7B models (0.6).
-Larger models typically score higher:
-
-| Model | Faithfulness | Relevancy | Question Quality |
-|---|---|---|---|
-| `qwen2.5:7b` | 0.70-0.82 | 0.75-0.90 | 0.65-0.75 |
-| `qwen2.5-coder:32b` | 0.82-0.92 | 0.85-0.95 | 0.78-0.88 |
-
-If eval tests consistently fail with a 7B model, try the 32B tier
-before lowering thresholds.
+Native Gemini was tested with `gemini-3.5-flash-lite`. Generic endpoints are
+covered by mocked requests. Run the smoke test for the exact provider and
+model before relying on it. Model capabilities, quota, and response quality
+vary by provider. The offline suite uses mocks, and live evaluations make
+billable requests according to the configured provider's terms.

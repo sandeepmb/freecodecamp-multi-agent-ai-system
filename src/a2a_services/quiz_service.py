@@ -44,7 +44,7 @@ from a2a.types import (
     TextPart,
 )
 
-from agents.quiz_generator import generate_questions, grade_answer
+from agents.quiz_generator import GradingUnavailableError, generate_questions, grade_answer
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -108,9 +108,9 @@ class QuizAgentExecutor(AgentExecutor):
 
     Response format (JSON in the text part):
     {
-        "status":   "questions_ready" | "graded",
+        "status":   "questions_ready" | "graded" | "error",
         "topic":    "Python Closures",
-        "questions": [...],            (always present)
+        "questions": [...],            (on success)
         "score":    0.75,              (only when answers provided)
         "graded_questions": [...],     (only when answers provided)
         "weak_areas": [...]            (only when answers provided)
@@ -152,7 +152,15 @@ class QuizAgentExecutor(AgentExecutor):
         print(f"[Quiz A2A] Task received: topic='{topic}', "
               f"answers_provided={len(provided_answers)}")
 
-        # ── Generate questions ────────────────────────────────────────
+        try:
+            result = await self._quiz_result(topic, explanation, provided_answers)
+        except GradingUnavailableError as error:
+            result = {"status": "error", "topic": topic, "error": str(error)}
+
+        print(f"[Quiz A2A] Task complete: status={result['status']}")
+        await event_queue.enqueue_event(new_agent_text_message(json.dumps(result, indent=2)))
+
+    async def _quiz_result(self, topic: str, explanation: str, provided_answers: list) -> dict:
         # Run in thread pool since it's a synchronous blocking call
         questions_data = await asyncio.to_thread(
             generate_questions, topic, explanation, 3
@@ -170,6 +178,8 @@ class QuizAgentExecutor(AgentExecutor):
             }
         else:
             # Grade the provided answers
+            if len(provided_answers) > len(questions_data):
+                raise GradingUnavailableError("There are more answers than available questions.")
             graded = []
             total_score = 0.0
             weak_areas = []
@@ -195,7 +205,7 @@ class QuizAgentExecutor(AgentExecutor):
                     "feedback":  grade.get("feedback", ""),
                 })
 
-            avg_score = total_score / len(questions_data) if questions_data else 0.0
+            avg_score = total_score / len(graded)
 
             result = {
                 "status":           "graded",
@@ -206,12 +216,7 @@ class QuizAgentExecutor(AgentExecutor):
                 "weak_areas":       list(set(weak_areas)),
             }
 
-        print(f"[Quiz A2A] Task complete: status={result['status']}")
-
-        # ── Emit result ───────────────────────────────────────────────
-        await event_queue.enqueue_event(
-            new_agent_text_message(json.dumps(result, indent=2))
-        )
+        return result
 
     async def cancel(
         self,

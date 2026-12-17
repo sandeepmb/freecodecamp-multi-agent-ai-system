@@ -4,16 +4,15 @@ pythonpath = ["src"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 
-# Skip eval tests by default, they require Ollama running.
-# Run all tests:        pytest tests/
-# Run unit tests only:  pytest tests/ -m "not eval"
+# Skip live evaluation tests by default.
+# Run the offline suite: pytest tests/
 # Run eval tests only:  pytest tests/test_eval.py -m eval -s
 addopts = "-m 'not eval'"
 
 # Test markers, keeps fast and slow tests clearly separated
 markers = [
     "unit: fast tests, no external dependencies",
-    "eval: slow evaluation tests requiring Ollama (LLM-as-judge)",
+    "eval: opt-in live evaluation tests using the configured hosted LLM",
 ]
 
 [tool.pyright]

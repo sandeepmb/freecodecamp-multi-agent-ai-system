@@ -6,7 +6,6 @@
 langgraph==1.1.0
 langgraph-checkpoint-sqlite==3.0.3
 langchain-core==1.9.1
-langchain-ollama==1.0.0
 langchain-openai==1.1.9
 langchain-google-genai==4.3.7
 google-genai==1.65.0
@@ -25,10 +24,6 @@ langfuse==4.0.1
 
 # ── Evaluation ────────────────────────────────────────────────────────────
 deepeval==3.9.1
-
-# ── LLM gateway ───────────────────────────────────────────────────────────
-# Required by DeepEval for the Ollama judge, see tests/test_eval.py
-litellm==1.82.4
 
 # ── HTTP and API utilities ────────────────────────────────────────────────
 openai==2.8.0

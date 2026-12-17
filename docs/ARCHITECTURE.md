@@ -28,8 +28,8 @@ Accelerator multi-agent system.
          │                                                │
          ▼                                                ▼
 ┌──────────────────────────────────────────────────────────────┐
-│                      Ollama (localhost:11434)                 │
-│              qwen2.5:7b  |  qwen2.5-coder:32b                │
+│                      Shared hosted LLM client                │
+│          Native Gemini or OpenAI-compatible endpoint         │
 └──────────────────────────────────────────────────────────────┘
          │
          ▼
@@ -40,6 +40,13 @@ Accelerator multi-agent system.
 ```
 
 ---
+
+## Hosted inference
+
+The CLI, Streamlit, and both A2A services load provider settings from the
+shared `src/llm` layer. LangGraph agents use its LangChain client and Study Buddy
+uses its native CrewAI adapter. DeepEval uses the same hosted settings in
+opt-in evaluations. See the [provider configuration examples](../README.md#hosted-llm-provider-configuration).
 
 ## Why LangGraph
 
@@ -209,18 +216,18 @@ before the process terminates.
 | Tier | Command | Speed | Dependencies |
 |---|---|---|---|
 | Unit | `pytest tests/ -m "not eval"` | ~3s | None |
-| Eval | `pytest tests/test_eval.py -m eval` | ~90s | Ollama |
+| Eval | `pytest tests/test_eval.py -m eval` | Varies | Hosted API key and quota |
 
 Unit tests mock all LLM calls and test parsing, routing, and tool
 logic deterministically. Eval tests run the actual agents and use
-LLM-as-judge (via DeepEval + local Ollama) to score output quality.
+the hosted DeepEval judge to score output quality.
 
 ### Key test patterns
 
-- **Agent node tests**: mock `ChatOllama`, test state transformation
+- **Agent node tests**: mock hosted requests or the shared factory and test state transformation
 - **Routing tests**: call routing functions directly with crafted state
 - **MCP tests**: call tool functions directly (no subprocess needed)
-- **A2A tests**: mock `httpx` for all network calls
+- **A2A tests**: exercise loopback services with mocked hosted inference
 - **Eval tests**: run real agents, score with `FaithfulnessMetric` / `GEval`
 
 ---
@@ -269,12 +276,11 @@ LLM-as-judge (via DeepEval + local Ollama) to score output quality.
 
 ## Production considerations
 
-See `docs/MODEL_SELECTION.md` for model recommendations by hardware.
+See [Model Selection](MODEL_SELECTION.md) for hosted model requirements.
 
 For deploying beyond local development:
 - Replace `InMemoryTaskStore` with a persistent store (PostgreSQL)
 - Replace `MemoryServer._store` dict with Redis
 - Add authentication to A2A services (`AgentAuthentication`)
 - Run MCP servers as separate processes via stdio transport
-- Use LiteLLM proxy for rate limiting and model fallbacks
 - Add structured logging to replace print statements

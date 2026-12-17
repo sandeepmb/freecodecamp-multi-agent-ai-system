@@ -3,8 +3,8 @@ tests/test_eval.py
 
 LLM-as-judge evaluation tests for the Learning Accelerator.
 
-TIER 2 TESTS, require Ollama running locally.
-These tests are slow (30-120s each) and non-deterministic.
+TIER 2 TESTS, require a configured hosted LLM.
+These tests make live API calls and are deselected by default.
 Run them before significant changes, not during development.
 
 Run:
@@ -25,9 +25,10 @@ Thresholds:
 """
 
 import json
-import os
 
 import pytest
+
+from llm.client import create_chat_client, message_text
 
 # src/ is added to sys.path by tests/conftest.py and pyproject.toml's pythonpath setting
 
@@ -35,54 +36,66 @@ import pytest
 # ─────────────────────────────────────────────────────────────────────────────
 # DeepEval configuration
 #
-# Configure DeepEval to use Ollama as the judge model.
-# This keeps evaluation entirely local, no OpenAI key required.
 # ─────────────────────────────────────────────────────────────────────────────
 
 def get_judge_model():
-    """
-    Get the DeepEval judge model configured for local Ollama.
-
-    Uses LiteLLM under the hood to connect to Ollama's OpenAI-compatible API.
-    Returns None if deepeval is not installed.
-    """
+    """Create a DeepEval judge using the shared hosted JSON client."""
     try:
         from deepeval.models import DeepEvalBaseLLM
-        from langchain_ollama import ChatOllama
-
-        class OllamaJudge(DeepEvalBaseLLM):
-            """
-            Custom judge model using local Ollama.
-
-            DeepEval supports custom models via the DeepEvalBaseLLM interface.
-            We wrap ChatOllama to provide the judge capabilities.
-            """
-
-            def __init__(self):
-                self.model_name = os.getenv("OLLAMA_MODEL", "qwen2.5:7b")
-                self.base_url = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
-
-            def load_model(self):
-                return ChatOllama(
-                    model=self.model_name,
-                    base_url=self.base_url,
-                    temperature=0.0,  # Deterministic for evaluation
-                )
-
-            def generate(self, prompt: str) -> str:
-                model = self.load_model()
-                response = model.invoke(prompt)
-                return response.content
-
-            async def a_generate(self, prompt: str) -> str:
-                return self.generate(prompt)
-
-            def get_model_name(self) -> str:
-                return f"ollama/{self.model_name}"
-
-        return OllamaJudge()
     except ImportError:
         return None
+
+    class HostedJudge(DeepEvalBaseLLM):
+        def load_model(self):
+            return create_chat_client(json_mode=True, temperature=0.0)
+
+        def _prompt(self, prompt, schema):
+            if schema is None:
+                return prompt
+            return (
+                f"{prompt}\nReturn a JSON object matching this schema:\n"
+                f"{json.dumps(schema.model_json_schema())}"
+            )
+
+        def generate(self, prompt, schema=None):
+            text = message_text(self.model.invoke(self._prompt(prompt, schema)))
+            return schema.model_validate_json(text) if schema is not None else text
+
+        async def a_generate(self, prompt, schema=None):
+            text = message_text(await self.model.ainvoke(self._prompt(prompt, schema)))
+            return schema.model_validate_json(text) if schema is not None else text
+
+        def get_model_name(self) -> str:
+            return self.model.metadata["llm_model"]
+
+    return HostedJudge()
+
+
+async def test_judge_uses_shared_client_and_validates_schema(monkeypatch):
+    from unittest.mock import AsyncMock, Mock
+
+    from langchain_core.messages import AIMessage
+    from pydantic import BaseModel
+
+    class Verdict(BaseModel):
+        supported: bool
+
+    reply = AIMessage(content=[{"type": "text", "text": '{"supported": true}'}])
+    client = Mock(
+        metadata={"llm_model": "test-model"},
+        invoke=Mock(return_value=reply),
+        ainvoke=AsyncMock(return_value=reply),
+    )
+    factory = Mock(return_value=client)
+    monkeypatch.setitem(globals(), "create_chat_client", factory)
+
+    judge = get_judge_model()
+    assert judge.get_model_name() == "test-model"
+    assert judge.generate("Is the statement supported?", schema=Verdict) == Verdict(supported=True)
+    assert await judge.a_generate("Is the statement supported?", schema=Verdict) == Verdict(supported=True)
+    assert judge.generate("Return JSON.") == '{"supported": true}'
+    assert "supported" in client.ainvoke.call_args.args[0]
+    factory.assert_called_once_with(json_mode=True, temperature=0.0)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -116,9 +129,10 @@ def run_explainer(topic_title: str, topic_description: str, session_id: str) -> 
     result = explainer_node(state)
 
     for msg in reversed(result.get("messages", [])):
-        if (isinstance(msg, AIMessage) and msg.content
-                and not getattr(msg, "tool_calls", None)):
-            return msg.content
+        if isinstance(msg, AIMessage) and not msg.tool_calls:
+            text = message_text(msg)
+            if text.strip():
+                return text
 
     return ""
 
@@ -152,7 +166,7 @@ class TestExplainerQuality:
         )
 
         if not self.explanation:
-            pytest.skip("Explainer returned empty output, check Ollama is running")
+            pytest.fail("Explainer returned empty output during live evaluation")
 
         print(f"[TestExplainerQuality] Explanation length: {len(self.explanation)} chars")
 

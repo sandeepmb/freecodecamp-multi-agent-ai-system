@@ -138,6 +138,10 @@ def generate_questions(topic: str, explanation: str, n: int = 3) -> list[dict]:
     }]
 
 
+class GradingUnavailableError(RuntimeError):
+    """The provider did not produce a usable grade."""
+
+
 def grade_answer(question: str, expected: str, student_answer: str) -> dict:
     """
     Use the LLM to grade a student's answer against the expected answer.
@@ -150,17 +154,13 @@ def grade_answer(question: str, expected: str, student_answer: str) -> dict:
     Returns:
         Dict with keys: correct (bool), score (float), feedback (str),
         missing_concept (str).
-        Returns a safe default if LLM output can't be parsed.
 
     Contract:
         Preconditions: question, expected and student_answer are str.
         Postconditions: One model call is attempted.
-        Returns: The model's grade dict, or a default on failure.
-        Raises: Errors from building the configured client propagate.
+        Returns: The model's validated grade dict.
+        Raises: GradingUnavailableError if the client cannot grade the answer.
     """
-    # Very low temperature, grading should be consistent and analytical
-    llm = create_chat_client(json_mode=True, temperature=0.1)
-
     prompt = GRADING_PROMPT.format(
         question=question,
         expected_answer=expected,
@@ -168,27 +168,26 @@ def grade_answer(question: str, expected: str, student_answer: str) -> dict:
     )
 
     try:
+        llm = create_chat_client(json_mode=True, temperature=0.1)
         response = llm.invoke([HumanMessage(content=prompt)])
-    except Exception as e:
-        print(f"[Quiz Generator] LLM call failed during grading: {e}")
-        # Return partial credit so the session can continue
-        return {
-            "correct": False,
-            "score": 0.5,
-            "feedback": "Could not grade answer due to a connection error.",
-            "missing_concept": "",
-        }
-    
+    except Exception:
+        raise GradingUnavailableError("Grading is unavailable. Please try again.") from None
+
     try:
-        return json.loads(message_text(response))
+        grade = json.loads(message_text(response))
     except json.JSONDecodeError:
-        # Safe default if grading fails
-        return {
-            "correct": False,
-            "score": 0.0,
-            "feedback": "Could not grade automatically, please review manually.",
-            "missing_concept": "",
-        }
+        grade = None
+
+    if (
+        not isinstance(grade, dict)
+        or type(grade.get("correct")) is not bool
+        or type(grade.get("score")) not in (int, float)
+        or not 0 <= grade["score"] <= 1
+        or not isinstance(grade.get("feedback"), str)
+        or not isinstance(grade.get("missing_concept", ""), str)
+    ):
+        raise GradingUnavailableError("The provider did not return a valid grade. Please try again.")
+    return grade
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -217,7 +216,8 @@ def run_quiz(topic: str, explanation: str) -> QuizResult:
         Preconditions: topic and explanation are str; a user can answer on standard input.
         Postconditions: Each question is asked once and graded.
         Returns: An immutable QuizResult.
-        Raises: EOFError if input ends; KeyError for a question missing a field.
+        Raises: EOFError if input ends. KeyError for a question missing a field.
+            GradingUnavailableError if an answer cannot be graded.
     """
     print(f"\n{'='*60}")
     print(f"Quiz: {topic}")

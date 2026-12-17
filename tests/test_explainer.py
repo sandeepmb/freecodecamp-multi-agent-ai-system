@@ -8,8 +8,7 @@ These tests validate everything EXCEPT the LLM call:
   - execute_tool_call error handling
   - Tool result formatting
 
-The full integration test (LLM + tools together) requires Ollama.
-It is in a separate integration test file (added in Batch 9).
+Hosted workflow tests mock provider requests and verify the tool history.
 
 Run: python -m pytest tests/test_explainer.py -v
 """

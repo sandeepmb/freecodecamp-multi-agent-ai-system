@@ -9,7 +9,7 @@ Tests validate:
   - Progress Coach routing logic
   - State updates after coaching
 
-No Ollama required, all LLM calls are tested via their
+All LLM calls are tested via their
 parsing functions, not the full inference loop.
 
 Run: python -m pytest tests/test_quiz_and_coach.py -v
@@ -31,7 +31,7 @@ from graph.state import (
 )
 from langchain_core.messages import AIMessage
 
-from agents.quiz_generator import generate_questions, grade_answer
+from agents.quiz_generator import GradingUnavailableError, generate_questions, grade_answer
 from agents.progress_coach import progress_coach_node, PASS_THRESHOLD
 from graph.workflow import route_after_coach
 
@@ -114,16 +114,24 @@ class TestGradeAnswer:
         assert "feedback" in result
 
     @patch("agents.quiz_generator.create_chat_client")
-    def test_safe_default_on_invalid_json(self, mock_factory):
-        """Invalid grading JSON should return safe default, not raise."""
-        mock_llm = MagicMock()
-        mock_llm.invoke.return_value = AIMessage(content="not json")
-        mock_factory.return_value = mock_llm
+    @pytest.mark.parametrize("content", [
+        "not json",
+        "{}",
+        '{"correct": false, "score": 1.2, "feedback": "Out of range"}',
+        '{"correct": false, "score": NaN, "feedback": "No numeric score"}',
+    ])
+    def test_invalid_model_output_stays_ungraded(self, mock_factory, content):
+        mock_factory.return_value.invoke.return_value = AIMessage(content=content)
 
-        result = grade_answer("Q?", "Expected", "Student answer")
-        assert "correct" in result
-        assert "score" in result
-        assert result["score"] == 0.0
+        with pytest.raises(GradingUnavailableError, match="valid grade"):
+            grade_answer("Q?", "Expected", "Student answer")
+
+    @patch("agents.quiz_generator.create_chat_client")
+    def test_connection_failure_stays_ungraded(self, mock_factory):
+        mock_factory.return_value.invoke.side_effect = ConnectionError("Connection failed")
+
+        with pytest.raises(GradingUnavailableError, match="unavailable"):
+            grade_answer("Q?", "Expected", "Student answer")
 
 
 # ─────────────────────────────────────────────────────────────────────────────

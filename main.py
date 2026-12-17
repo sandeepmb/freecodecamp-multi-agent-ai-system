@@ -20,6 +20,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from langgraph.types import Command
+from agents.quiz_generator import GradingUnavailableError
 
 from graph.workflow import graph
 from graph.state import initial_state, StudyRoadmap, QuizResult
@@ -111,6 +112,9 @@ def run_session(goal: str, session_id: str | None = None) -> None:
 
     try:
         result = graph.invoke(state, config=config)
+    except GradingUnavailableError as error:
+        print(f"\n[ERROR] {error} The quiz was not recorded. Resume session {session_id} to try again.")
+        return
     except Exception as e:
         if is_resume:
             print(f"\n[ERROR] Could not resume session '{session_id}': {e}")
@@ -151,7 +155,11 @@ def run_session(goal: str, session_id: str | None = None) -> None:
         user_input = input("> ").strip()
 
         # Resume the graph with the user's decision
-        result = graph.invoke(Command(resume=user_input), config=config)
+        try:
+            result = graph.invoke(Command(resume=user_input), config=config)
+        except GradingUnavailableError as error:
+            print(f"\n[ERROR] {error} The quiz was not recorded. Resume session {session_id} to try again.")
+            return
 
     # ── Handle errors ─────────────────────────────────────────────────
     if result.get("error"):
@@ -171,7 +179,7 @@ if __name__ == "__main__":
         description=(
             "Learning Accelerator: a four-agent study system that plans a "
             "curriculum, explains topics from your notes, quizzes you, and "
-            "adapts based on results. All inference runs locally via Ollama."
+            "adapts based on results. Inference uses the configured hosted API."
         ),
         epilog=(
             "Examples:\n"
