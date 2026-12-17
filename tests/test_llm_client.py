@@ -6,7 +6,9 @@ from functools import partial
 
 import httpx
 import pytest
+from langchain_core.messages import HumanMessage, ToolMessage
 from langchain_core.tools import tool
+from langchain_openai import ChatOpenAI
 from openai import AuthenticationError
 
 from llm import client, config
@@ -212,6 +214,11 @@ def test_langchain_bind_tools_sends_schema_and_parses_tool_call(hosted_settings,
         function = payload["tools"][0]["function"]
         assert function["name"] == "lookup_topic"
         assert function["parameters"]["properties"]["topic"]["type"] == "string"
+        if payload["messages"][-1]["role"] == "tool":
+            assert payload["messages"][-2]["tool_calls"][0]["id"] == "call_topic"
+            assert payload["messages"][-1]["tool_call_id"] == "call_topic"
+            assert payload["messages"][-1]["content"] == "closures"
+            return completion({"content": "Tool result received."})
         assert payload["tool_choice"] == {"type": "function", "function": {"name": "lookup_topic"}}
         return completion({
             "content": None,
@@ -223,10 +230,16 @@ def test_langchain_bind_tools_sends_schema_and_parses_tool_call(hosted_settings,
         })
 
     mock_endpoint(respond)
-    chat = client.create_chat_client().bind_tools([lookup_topic], tool_choice="lookup_topic")
-    reply = chat.invoke("Look up closures.")
+    chat = client.create_chat_client()
+    assert isinstance(chat, ChatOpenAI)
+    prompt = HumanMessage("Look up closures.")
+    reply = chat.bind_tools([lookup_topic], tool_choice="lookup_topic").invoke([prompt])
     assert reply.tool_calls[0]["name"] == "lookup_topic"
     assert reply.tool_calls[0]["args"] == {"topic": "closures"}
+    result = lookup_topic.invoke(reply.tool_calls[0])
+    assert isinstance(result, ToolMessage)
+    final = chat.bind_tools([lookup_topic], tool_choice="none").invoke([prompt, reply, result])
+    assert client.message_text(final) == "Tool result received."
 
 
 @pytest.mark.parametrize("async_request", [False, True])
