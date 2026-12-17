@@ -26,6 +26,8 @@ import asyncio
 import json
 import sys
 from pathlib import Path
+from time import monotonic
+from uuid import uuid4
 
 # Ensure src/ is on path when running as script
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -47,6 +49,10 @@ from a2a.types import (
 from agents.quiz_generator import GradingUnavailableError, generate_questions, grade_answer
 
 
+_MAX_QUIZ_SETS = 128
+_QUIZ_TTL_SECONDS = 30 * 60
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Agent Card
 #
@@ -60,13 +66,13 @@ QUIZ_SKILL = AgentSkill(
     name="Generate and Grade Quiz",
     description=(
         "Given a topic and optional explanation text, generates quiz questions "
-        "that test conceptual understanding. If answers are provided, grades "
-        "each answer and returns scores with identified weak areas."
+        "that test conceptual understanding. Submit answers in question order "
+        "with the returned quiz_id to receive scores and identified weak areas."
     ),
     tags=["quiz", "assessment", "education", "grading"],
     examples=[
         "Generate a quiz on Python closures",
-        "Grade these answers for a decorators quiz: ...",
+        "Submit answers for the quiz identified by quiz_id",
     ],
 )
 
@@ -103,19 +109,28 @@ class QuizAgentExecutor(AgentExecutor):
     {
         "topic":       "Python Closures",
         "explanation": "A closure is...",   (optional)
-        "answers":     ["answer 1", ...]    (optional, omit to just get questions)
+        "answers":     ["answer 1", ...],   (optional, omit to get questions)
+        "quiz_id":     "..."                (required for grading)
     }
 
     Response format (JSON in the text part):
     {
         "status":   "questions_ready" | "graded" | "error",
         "topic":    "Python Closures",
+        "quiz_id":  "...",              (on success)
         "questions": [...],            (on success)
         "score":    0.75,              (only when answers provided)
         "graded_questions": [...],     (only when answers provided)
         "weak_areas": [...]            (only when answers provided)
     }
+
+    Answers correspond to the first questions in the exact order returned.
+    Question sets expire after 30 minutes and are retained in memory up to
+    the service's capacity.
     """
+
+    def __init__(self) -> None:
+        self._quizzes: dict[str, tuple[float, str, list[dict]]] = {}
 
     async def execute(
         self,
@@ -145,78 +160,96 @@ class QuizAgentExecutor(AgentExecutor):
             # If it's not JSON, treat the whole thing as a topic
             request_data = {"topic": request_text, "explanation": ""}
 
-        topic = request_data.get("topic", "General Knowledge")
-        explanation = request_data.get("explanation", "")
-        provided_answers = request_data.get("answers", [])
-
-        print(f"[Quiz A2A] Task received: topic='{topic}', "
-              f"answers_provided={len(provided_answers)}")
-
-        try:
-            result = await self._quiz_result(topic, explanation, provided_answers)
-        except GradingUnavailableError as error:
-            result = {"status": "error", "topic": topic, "error": str(error)}
+        if not isinstance(request_data, dict):
+            result = {"status": "error", "error": "Quiz request must be a JSON object."}
+        else:
+            topic = request_data.get("topic", "General Knowledge")
+            print(f"[Quiz A2A] Task received: topic='{topic}'")
+            try:
+                result = await self._quiz_result(
+                    topic,
+                    request_data.get("explanation", ""),
+                    request_data.get("answers", []),
+                    request_data.get("quiz_id"),
+                )
+            except GradingUnavailableError as error:
+                result = {"status": "error", "topic": topic, "error": str(error)}
 
         print(f"[Quiz A2A] Task complete: status={result['status']}")
         await event_queue.enqueue_event(new_agent_text_message(json.dumps(result, indent=2)))
 
-    async def _quiz_result(self, topic: str, explanation: str, provided_answers: list) -> dict:
-        # Run in thread pool since it's a synchronous blocking call
-        questions_data = await asyncio.to_thread(
-            generate_questions, topic, explanation, 3
-        )
+    async def _quiz_result(
+        self, topic: str, explanation: str, provided_answers: object, quiz_id: object
+    ) -> dict:
+        if not isinstance(provided_answers, list) or any(
+            not isinstance(answer, str) for answer in provided_answers
+        ):
+            raise GradingUnavailableError("Answers must be a list of strings.")
 
-        if not provided_answers:
-            # No answers provided, return questions only
-            result = {
+        if quiz_id is None and not provided_answers:
+            questions_data = await asyncio.to_thread(generate_questions, topic, explanation, 3)
+            new_quiz_id = uuid4().hex
+            if len(self._quizzes) >= _MAX_QUIZ_SETS:
+                del self._quizzes[next(iter(self._quizzes))]
+            self._quizzes[new_quiz_id] = (monotonic() + _QUIZ_TTL_SECONDS, topic, questions_data)
+            return {
                 "status": "questions_ready",
                 "topic": topic,
+                "quiz_id": new_quiz_id,
                 "questions": questions_data,
                 "message": (
-                    "Questions generated. Submit again with 'answers' key to grade."
+                    "Submit the quiz_id and answers in question order to grade."
                 ),
             }
-        else:
-            # Grade the provided answers
-            if len(provided_answers) > len(questions_data):
-                raise GradingUnavailableError("There are more answers than available questions.")
-            graded = []
-            total_score = 0.0
-            weak_areas = []
 
-            for q_data, answer in zip(questions_data, provided_answers):
-                grade = await asyncio.to_thread(
-                    grade_answer,
-                    q_data["question"],
-                    q_data["expected_answer"],
-                    answer,
-                )
-                score = float(grade.get("score", 0.0))
-                total_score += score
-                missing = grade.get("missing_concept", "")
-                if missing:
-                    weak_areas.append(missing)
+        if not isinstance(quiz_id, str) or not quiz_id.strip():
+            raise GradingUnavailableError("A valid quiz_id is required to submit answers.")
+        quiz = self._quizzes.get(quiz_id)
+        if quiz is None:
+            raise GradingUnavailableError("Quiz ID is unknown or expired. Request a new quiz.")
+        expires_at, topic, questions_data = quiz
+        if monotonic() >= expires_at:
+            del self._quizzes[quiz_id]
+            raise GradingUnavailableError("Quiz ID is unknown or expired. Request a new quiz.")
+        if not provided_answers:
+            raise GradingUnavailableError("Submit at least one answer to grade.")
+        if len(provided_answers) > len(questions_data):
+            raise GradingUnavailableError("There are more answers than available questions.")
 
-                graded.append({
-                    "question":  q_data["question"],
-                    "answer":    answer,
-                    "score":     score,
-                    "correct":   bool(grade.get("correct", False)),
-                    "feedback":  grade.get("feedback", ""),
-                })
+        graded = []
+        total_score = 0.0
+        weak_areas = []
 
-            avg_score = total_score / len(graded)
+        for q_data, answer in zip(questions_data, provided_answers):
+            grade = await asyncio.to_thread(
+                grade_answer,
+                q_data["question"],
+                q_data["expected_answer"],
+                answer,
+            )
+            score = float(grade.get("score", 0.0))
+            total_score += score
+            missing = grade.get("missing_concept", "")
+            if missing:
+                weak_areas.append(missing)
 
-            result = {
-                "status":           "graded",
-                "topic":            topic,
-                "score":            avg_score,
-                "questions":        questions_data,
-                "graded_questions": graded,
-                "weak_areas":       list(set(weak_areas)),
-            }
+            graded.append({
+                "question":  q_data["question"],
+                "answer":    answer,
+                "score":     score,
+                "correct":   bool(grade.get("correct", False)),
+                "feedback":  grade.get("feedback", ""),
+            })
 
-        return result
+        return {
+            "status":           "graded",
+            "topic":            topic,
+            "quiz_id":          quiz_id,
+            "score":            total_score / len(graded),
+            "questions":        questions_data,
+            "graded_questions": graded,
+            "weak_areas":       list(set(weak_areas)),
+        }
 
     async def cancel(
         self,

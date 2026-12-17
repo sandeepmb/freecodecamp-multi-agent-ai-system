@@ -126,6 +126,8 @@ def delegate_quiz_task(
     explanation: str,
     answers: list[str] | None = None,
     quiz_service_url: str = QUIZ_SERVICE_URL,
+    *,
+    quiz_id: str | None = None,
 ) -> dict:
     """
     High-level helper: delegate a quiz task to the Quiz A2A service.
@@ -136,31 +138,35 @@ def delegate_quiz_task(
     Args:
         topic:            Topic to quiz on.
         explanation:      The Explainer's output (context for question gen).
-        answers:          Optional list of pre-collected answers.
-                          If None or empty, service returns questions only.
+        answers:          Answers in the order of the returned questions.
+                          Leave empty with no quiz_id to generate questions.
         quiz_service_url: URL of the Quiz A2A service.
+        quiz_id:          Identifier returned by question generation, required for grading.
 
     Returns:
         Result dict with keys:
           status:   "questions_ready" | "graded" | "error"
           topic:    the topic
+          quiz_id:  the question-set identifier (always present on success)
           score:    average score (only when graded)
           weak_areas: list of missed concepts (only when graded)
           questions: list of question dicts (always present on success)
 
     Contract:
-        Preconditions: topic and explanation are str; answers is None or a list of str; quiz_service_url is a root URL.
-        Postconditions: The request carries all of them, with None sent as [].
+        Preconditions: topic and explanation are str; answers is None or a list of str; quiz_service_url is a root URL; a quiz_id must accompany answers.
+        Postconditions: The request includes the quiz_id if provided and sends None answers as [].
         Returns: Questions or grades, or {'error': ...}.
         Raises: None.
     """
-    payload = json.dumps({
+    payload = {
         "topic":       topic,
         "explanation": explanation,
-        "answers":     answers or [],
-    })
+        "answers":     [] if answers is None else answers,
+    }
+    if quiz_id is not None:
+        payload["quiz_id"] = quiz_id
 
-    return send_task(quiz_service_url, payload)
+    return send_task(quiz_service_url, json.dumps(payload))
 
 
 def is_quiz_service_available(

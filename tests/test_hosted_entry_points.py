@@ -91,3 +91,38 @@ def test_streamlit_renders_native_explanation_and_uses_it_for_the_quiz(
     assert not app.exception
     assert app.session_state.current_question_idx == 1
     assert app.session_state.graded_answers[0].score == 1.0
+
+
+def test_streamlit_displays_coaching_after_explaining_the_next_topic(
+    hosted_api, monkeypatch, tmp_path,
+):
+    from streamlit.testing.v1 import AppTest
+
+    monkeypatch.chdir(tmp_path)
+    next_topic = {
+        "title": "Decorator basics",
+        "description": "Wrapping functions",
+        "estimated_minutes": 30,
+        "prerequisites": ["Python closures"],
+    }
+    next_explanation = "A decorator wraps a callable."
+    hosted_api([
+        {**_PLAN, "topics": [*_PLAN["topics"], next_topic]},
+        _EXPLANATION, {"questions": [_QUESTION]}, _GRADE, _COACHING,
+        next_explanation, {"questions": [_QUESTION]},
+    ], provider="gemini")
+    app = AppTest.from_file(str(_STREAMLIT_APP)).run()
+    app.text_input[0].set_value(_GOAL)
+    app.button[0].click().run()
+    app.button[0].click().run()
+    app.button[0].click().run()
+    app.text_area[0].set_value("Variables")
+    app.button[0].click().run()
+    app.button[0].click().run()
+
+    assert not app.exception
+    assert app.session_state.screen == "EXPLAINING"
+    assert app.session_state.current_topic_index == 1
+    assert app.session_state.explanation == next_explanation
+    assert app.session_state.coaching_message == _COACHING["summary"]
+    assert _COACHING["summary"] in app.info[0].value

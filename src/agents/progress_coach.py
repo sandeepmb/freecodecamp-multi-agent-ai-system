@@ -90,6 +90,8 @@ def try_a2a_quiz_delegation(
     topic: str,
     explanation: str,
     answers: list[str],
+    *,
+    quiz_id: str | None = None,
 ) -> dict | None:
     """
     Attempt to delegate quiz grading to the A2A Quiz Service.
@@ -101,7 +103,7 @@ def try_a2a_quiz_delegation(
     the coach falls back to local quiz generation.
 
     Contract:
-        Preconditions: topic and explanation are str; answers is a list of str.
+        Preconditions: topic and explanation are str; answers is a list of str; a quiz_id must accompany answers.
         Postconditions: Nothing is sent if USE_A2A_QUIZ is not 'true'.
         Returns: The service result, or None if disabled or failed.
         Raises: None; failures give None.
@@ -125,6 +127,7 @@ def try_a2a_quiz_delegation(
             explanation=explanation,
             answers=answers,
             quiz_service_url=QUIZ_SERVICE_URL,
+            quiz_id=quiz_id,
         )
 
         if "error" in result:
@@ -311,6 +314,6 @@ def progress_coach_node(state: dict) -> dict:
     return {
         "roadmap":               roadmap,
         "current_topic_index":   next_idx,
-        "messages":              [AIMessage(content=coaching["summary"])],
+        "messages":              [AIMessage(content=coaching["summary"], name="progress_coach")],
         "error":                 None,
     }

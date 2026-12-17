@@ -161,7 +161,7 @@ class TestDelegateQuizTask:
 
     @patch("a2a_services.a2a_client.send_task")
     def test_sends_correct_payload(self, mock_send):
-        """delegate_quiz_task should send topic, explanation, answers."""
+        """A grading request carries the quiz ID along with the answers."""
         from a2a_services.a2a_client import delegate_quiz_task
 
         mock_send.return_value = {"status": "graded", "score": 0.8}
@@ -170,6 +170,7 @@ class TestDelegateQuizTask:
             topic="Closures",
             explanation="A closure captures outer scope...",
             answers=["my answer"],
+            quiz_id="quiz-1",
         )
 
         # Verify the payload contains the right keys
@@ -178,6 +179,7 @@ class TestDelegateQuizTask:
         assert payload["topic"] == "Closures"
         assert "explanation" in payload
         assert "answers" in payload
+        assert payload["quiz_id"] == "quiz-1"
 
     @patch("a2a_services.a2a_client.send_task")
     def test_empty_answers_sends_empty_list(self, mock_send):
@@ -189,6 +191,7 @@ class TestDelegateQuizTask:
 
         payload = json.loads(mock_send.call_args[0][1])
         assert payload["answers"] == []
+        assert "quiz_id" not in payload
 
 
 class TestIsQuizServiceAvailable:
@@ -250,10 +253,11 @@ class TestProgressCoachA2ADelegation:
             "weak_areas": [],
         }
 
-        result = try_a2a_quiz_delegation("Topic", "Explanation", ["answer1"])
+        result = try_a2a_quiz_delegation("Topic", "Explanation", ["answer1"], quiz_id="quiz-1")
         assert result is not None
         assert result["status"] == "graded"
         assert result["score"] == 0.85
+        assert mock_delegate.call_args.kwargs["quiz_id"] == "quiz-1"
 
     @patch("a2a_services.a2a_client.is_quiz_service_available", return_value=True)
     @patch("a2a_services.a2a_client.delegate_quiz_task")

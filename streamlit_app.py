@@ -153,12 +153,12 @@ def extract_coaching(messages: list) -> str:
     Contract:
         Preconditions: messages is a list of messages.
         Postconditions: messages is unchanged.
-        Returns: The last non-empty AI text, or ''.
+        Returns: The latest non-empty Progress Coach text, or ''.
         Raises: None.
     """
     from langchain_core.messages import AIMessage
     for msg in reversed(messages):
-        if isinstance(msg, AIMessage):
+        if isinstance(msg, AIMessage) and msg.name == "progress_coach":
             text = message_text(msg)
             if text.strip():
                 return text
