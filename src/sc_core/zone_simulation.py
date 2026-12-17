@@ -364,7 +364,20 @@ class TelemetryRepository:
         self._lock = RLock()
 
     def append(self, evaluation: ZoneEvaluation) -> ZoneState:
-        """Atomically append an evaluation, enforcing per-zone sequence order."""
+        """
+        Atomically append an evaluation, enforcing per-zone sequence order.
+
+        Contract:
+            Preconditions: evaluation is a valid ZoneEvaluation whose sequence
+                exceeds the last stored sequence for its zone, if one exists.
+            Postconditions: The zone's history is created or replaced atomically
+                with evaluation as its final entry. Previously returned states
+                and other zones' histories are unaffected by this append.
+            Returns: The newly stored ZoneState for the zone.
+            Raises: TypeError if evaluation is not a ZoneEvaluation. ValueError
+                if its sequence does not exceed the last stored sequence.
+                AssertionError if a ZoneState invariant check fails.
+        """
         if not isinstance(evaluation, ZoneEvaluation):
             raise TypeError("evaluation must be a ZoneEvaluation")
         zone_id = evaluation.record.zone_id
@@ -377,7 +390,17 @@ class TelemetryRepository:
             return updated
 
     def get_zone_state(self, zone_id: str) -> ZoneState:
-        """Return the immutable history for a zone."""
+        """
+        Return the immutable history for a zone.
+
+        Contract:
+            Preconditions: zone_id is a string identifying a stored zone.
+            Postconditions: The lookup leaves the repository unchanged.
+                Later appends do not alter the returned state.
+            Returns: The ZoneState stored for zone_id at the time of lookup.
+            Raises: TypeError if zone_id is not a string. ValueError if the
+                zone is absent.
+        """
         if not isinstance(zone_id, str):
             raise TypeError("zone_id must be text")
         with self._lock:
@@ -386,7 +409,19 @@ class TelemetryRepository:
             return self._states[zone_id]
 
     def snapshot(self) -> SystemGrid:
-        """Return a consistent, deterministically ordered snapshot."""
+        """
+        Return a consistent, deterministically ordered snapshot.
+
+        Contract:
+            Preconditions: The repository contains valid per-zone histories.
+            Postconditions: The snapshot leaves the repository unchanged
+                and is unaffected by later appends.
+            Returns: A new SystemGrid containing all histories captured under
+                the repository lock, sorted by zone ID. An empty repository
+                yields an empty grid.
+            Raises: AssertionError if a representation invariant check fails
+                while constructing the grid.
+        """
         with self._lock:
             return SystemGrid(
                 self._states[zone_id] for zone_id in sorted(self._states)
@@ -407,7 +442,20 @@ class ZoneTelemetryEngine:
         self._repository = repository if repository is not None else TelemetryRepository()
 
     def process(self, record: TelemetryRecord) -> ZoneEvaluation:
-        """Evaluate one live record and atomically publish its result."""
+        """
+        Evaluate one live record and atomically publish its result.
+
+        Contract:
+            Preconditions: record is a valid TelemetryRecord whose sequence
+                exceeds the last stored sequence for its zone at append time,
+                if one exists.
+            Postconditions: The evaluation is appended to the zone's history
+                even when the record violates policy rules.
+            Returns: The stored ZoneEvaluation with violations in policy order.
+            Raises: TypeError if record is not a TelemetryRecord. ValueError
+                if its sequence does not exceed the last stored sequence.
+                Exceptions from rule evaluation or the repository propagate.
+        """
         if not isinstance(record, TelemetryRecord):
             raise TypeError("record must be a TelemetryRecord")
         evaluation = _evaluate_record(record, self._rules)
@@ -419,7 +467,25 @@ class ZoneTelemetryEngine:
         zone_id: str,
         stream: Iterable[TelemetryRecord],
     ) -> tuple[ZoneEvaluation, ...]:
-        """Consume one zone stream in order; source and validation errors propagate."""
+        """
+        Consume one zone stream in order.
+
+        Contract:
+            Preconditions: zone_id is a nonblank string. stream yields valid
+                TelemetryRecord values for that zone in strictly increasing
+                sequence order. Each sequence must exceed the last stored
+                sequence at the time of its append, if one exists.
+            Postconditions: Each evaluation is appended as its record is
+                processed. If consumption fails partway through, earlier
+                successful appends remain stored.
+            Returns: A tuple of this call's evaluations in stream order,
+                empty if the stream yields no records.
+            Raises: TypeError for a non-string zone_id, a non-iterable stream,
+                or a non-TelemetryRecord item. ValueError for a blank zone_id,
+                a record for another zone, or a sequence that does not exceed
+                the last stored sequence. Exceptions from the stream or from
+                processing a record propagate.
+        """
         if not isinstance(zone_id, str):
             raise TypeError("zone_id must be text")
         if not zone_id.strip():
@@ -436,7 +502,18 @@ class ZoneTelemetryEngine:
         return tuple(evaluations)
 
     def snapshot(self) -> SystemGrid:
-        """Return a consistent snapshot of all processed zones."""
+        """
+        Return a consistent snapshot of the engine's telemetry repository.
+
+        Contract:
+            Preconditions: The repository contains valid per-zone histories.
+            Postconditions: Taking the snapshot leaves the engine and
+                repository unchanged. Later appends do not alter the grid.
+            Returns: A new SystemGrid of all stored histories sorted by zone
+                ID, including histories published through a shared repository.
+            Raises: Exceptions from the repository snapshot propagate,
+                including AssertionError if an invariant check fails.
+        """
         return self._repository.snapshot()
 
 
