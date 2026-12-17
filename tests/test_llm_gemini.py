@@ -5,12 +5,11 @@ import json
 import httpx
 import pytest
 from google.genai.errors import APIError
-from google.genai.types import HttpOptions, HttpRetryOptions
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import tool
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_openai import ChatOpenAI
-from pydantic import Field
+from openai import AuthenticationError
 
 from llm import config
 from llm.client import create_chat_client, message_text
@@ -178,36 +177,18 @@ def test_native_retry_redacts_echoed_credentials(native_settings, native_endpoin
 
 
 @pytest.fixture
-def masked_crewai_adapter():
-    from crewai.llms.providers.gemini.completion import GeminiCompletion
+def protected_crewai_adapter(native_settings):
+    from llm.crew import create_crewai_client
 
-    class MaskedGeminiCompletion(GeminiCompletion):
-        api_key: str | None = Field(default=None, repr=False, exclude=True)
-        client_params: dict = Field(default_factory=dict, repr=False, exclude=True)
-
-    def redact_provider_error(response):
-        if response.is_error:
-            message = response.read().decode().replace(API_KEY, "[REDACTED]")
-            APIError.raise_error(response.status_code, {"error": {"message": message}}, None)
-
-    options = HttpOptions(
-        timeout=30_000,
-        retry_options=HttpRetryOptions(attempts=1),
-        client_args={"follow_redirects": False, "event_hooks": {"response": [redact_provider_error]}},
-    )
-    return MaskedGeminiCompletion(
-        model=MODEL,
-        api_key=API_KEY,
-        use_vertexai=False,
-        client_params={"http_options": options},
-    )
+    return create_crewai_client()
 
 
-def test_crewai_native_round_trip_with_masked_adapter(native_endpoint, masked_crewai_adapter):
+def test_crewai_native_round_trip_with_masked_adapter(native_endpoint, protected_crewai_adapter):
+    from crewai.utilities.agent_utils import extract_tool_call_info
     from langchain_core.utils.function_calling import convert_to_openai_tool
 
     requests = native_endpoint(_tool_candidate(), _candidate({"text": CATALOG_ID}))
-    chat = masked_crewai_adapter
+    chat = protected_crewai_adapter
     assert API_KEY not in repr(chat)
     assert API_KEY not in chat.model_dump_json()
 
@@ -217,17 +198,17 @@ def test_crewai_native_round_trip_with_masked_adapter(native_endpoint, masked_cr
     part = raw_parts[0]
     assert part.function_call.name == "lookup_topic"
     assert part.thought_signature
+    call_id, _, _ = extract_tool_call_info(part)
     result = _lookup_topic.invoke(dict(part.function_call.args))
     messages += [
         {
             "role": "assistant",
             "content": "",
-            "tool_calls": [{"function": {"name": part.function_call.name}}],
-            "raw_tool_call_parts": raw_parts,
+            "tool_calls": [{"id": call_id, "function": {"name": part.function_call.name}}],
         },
         {
             "role": "tool", "content": result,
-            "name": part.function_call.name, "tool_call_id": "call_topic",
+            "name": part.function_call.name, "tool_call_id": call_id,
         },
     ]
     assert chat.call(messages, tools=tools) == CATALOG_ID
@@ -235,25 +216,56 @@ def test_crewai_native_round_trip_with_masked_adapter(native_endpoint, masked_cr
     assert CATALOG_ID in json.dumps(requests[1]["contents"][2]["parts"][0]["functionResponse"])
 
 
-def test_crewai_error_redaction_precedes_logging(
-    native_endpoint, masked_crewai_adapter, caplog, monkeypatch
+@pytest.mark.parametrize("async_call", [False, True])
+@pytest.mark.parametrize("provider", ["gemini", "openai_compatible"])
+async def test_crewai_error_redaction_precedes_logging(
+    native_settings, provider, async_call, caplog, monkeypatch
 ):
-    requests = native_endpoint(httpx.Response(401, json={"error": {"message": f"Bad key {API_KEY}"}}))
+    from llm.crew import create_crewai_client
+
+    if provider == "openai_compatible":
+        monkeypatch.setenv("LLM_PROVIDER", provider)
+        monkeypatch.setenv("LLM_BASE_URL", "https://gateway.example/v1")
+        monkeypatch.setenv("LLM_MODEL", "vendor/full-model-id")
+    chat = create_crewai_client()
+    assert API_KEY not in repr(chat)
+    assert API_KEY not in chat.model_dump_json()
+
+    def respond(_, request):
+        if provider == "gemini":
+            assert request.headers["x-goog-api-key"] == API_KEY
+        else:
+            assert request.url == "https://gateway.example/v1/chat/completions"
+            assert request.headers["authorization"] == f"Bearer {API_KEY}"
+            assert json.loads(request.content)["model"] == "vendor/full-model-id"
+        return httpx.Response(401, json={"error": {"message": f"Bad key {API_KEY}"}})
+
+    async def respond_async(transport, request):
+        return respond(transport, request)
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", respond)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", respond_async)
     emitted = []
     monkeypatch.setattr(
-        type(masked_crewai_adapter), "_emit_call_failed_event",
+        type(chat), "_emit_call_failed_event",
         lambda self, **event: emitted.append(event["error"]),
     )
 
-    with caplog.at_level("DEBUG"), pytest.raises(APIError) as error:
-        masked_crewai_adapter.call("Hi")
+    with caplog.at_level("DEBUG"), pytest.raises((APIError, AuthenticationError)) as error:
+        if async_call:
+            await chat.acall("Hi")
+        else:
+            chat.call("Hi")
 
-    assert len(requests) == 1
-    assert error.value.code == 401
-    assert error.value.response is None
+    if provider == "gemini":
+        assert error.value.code == 401
+        assert error.value.response is None
+    else:
+        assert error.value.status_code == 401
+        assert "authorization" not in error.value.request.headers
     assert "[REDACTED]" in str(error.value)
     assert API_KEY not in str(error.value)
     assert API_KEY not in caplog.text
-    assert len(emitted) == 1
-    assert "[REDACTED]" in emitted[0]
-    assert API_KEY not in emitted[0]
+    assert emitted
+    assert all(API_KEY not in value for value in emitted)
+    assert any("[REDACTED]" in value for value in emitted)

@@ -22,7 +22,6 @@ Agent Card:
 
 import asyncio
 import json
-import os
 
 import uvicorn
 from a2a.server.agent_execution import AgentExecutor, RequestContext
@@ -37,13 +36,12 @@ from a2a.types import (
     AgentSkill,
     TextPart,
 )
-from crewai import Agent, Crew, LLM, Process, Task
+from crewai import Agent, Crew, Process, Task
 from crewai.tools import BaseTool
 from pydantic import BaseModel, Field
 
 
-MODEL_NAME = os.getenv("OLLAMA_MODEL", "qwen2.5:7b")
-OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
+from llm.crew import create_crewai_client
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -134,11 +132,7 @@ def build_study_buddy_crew(
     """
     topic_analyser = TopicAnalyserTool()
 
-    # Configure CrewAI to use Ollama
-    llm = LLM(
-        model=f"ollama/{MODEL_NAME}",
-        base_url=OLLAMA_BASE_URL,
-    )
+    llm = create_crewai_client()
 
     study_buddy_agent = Agent(
         role="Study Buddy",

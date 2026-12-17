@@ -68,6 +68,16 @@ class TestStudyBuddyAgentCard:
 class TestBuildStudyBuddyCrew:
     """Tests for the CrewAI crew factory function."""
 
+    @pytest.fixture(autouse=True)
+    def hosted_config(self, monkeypatch, tmp_path):
+        from llm import config
+
+        monkeypatch.setattr(config, "_ENV_FILE", tmp_path / ".env")
+        monkeypatch.setenv("LLM_PROVIDER", "openai_compatible")
+        monkeypatch.setenv("LLM_BASE_URL", "https://gateway.example/v1")
+        monkeypatch.setenv("LLM_MODEL", "vendor/model")
+        monkeypatch.setenv("LLM_API_KEY", "dummy-study-buddy-test-key")
+
     def test_returns_crew_object(self):
         """build_study_buddy_crew should return a CrewAI Crew."""
         from crewai import Crew
