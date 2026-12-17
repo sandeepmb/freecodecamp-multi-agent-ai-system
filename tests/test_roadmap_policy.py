@@ -104,7 +104,7 @@ def test_approved_plan_reaches_quiz_and_coach(tmp_path):
 
     with (
         patch("agents.explainer.create_chat_client") as explainer,
-        patch("agents.quiz_generator.ChatOllama") as quiz,
+        patch("agents.quiz_generator.create_chat_client") as quiz,
         patch("agents.progress_coach.ChatOllama") as coach,
         patch("builtins.input", return_value="A reusable block of code"),
     ):
